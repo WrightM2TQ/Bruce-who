@@ -13,20 +13,33 @@ static void runNrf24Action(void (*fn)()) {
 }
 
 void NRF24Menu::optionsMenu() {
-    options.clear();
-    options.push_back({"Information", nrf_info});
-    options.push_back({"Spectrum", []() { runNrf24Action(nrf_spectrum); }});
-    #if !defined(LITE_VERSION)
-    options.push_back({"MouseJack", []() { runNrf24Action(nrf_mousejack); }});
-    #endif
-    options.push_back({"NRF Jammer", []() { runNrf24Action(nrf_jammer); }});
+    bool stayInNrfMenu = true;
+    int selectedIdx = 0;
+    while (stayInNrfMenu) {
+        stayInNrfMenu = false;
+        options.clear();
+        options.push_back({"Information", nrf_info});
+        options.push_back({"Spectrum", []() { runNrf24Action(nrf_spectrum); }});
+#if !defined(LITE_VERSION)
+        options.push_back({"MouseJack", []() { runNrf24Action(nrf_mousejack); }});
+#endif
+        options.push_back({"NRF Jammer", []() { runNrf24Action(nrf_jammer); }});
 
-    if (!bruceConfigPins.NRF24_presets.empty())
-        options.push_back({"Config pins", [this]() { configMenu(); }});
+        if (!bruceConfigPins.NRF24_presets.empty()) {
+            options.push_back(
+                {"Config pins",
+                 [this, &stayInNrfMenu]() {
+                     stayInNrfMenu = true;
+                     configMenu();
+                 }}
+            );
+        }
 
-    addOptionToMainMenu();
+        addOptionToMainMenu();
 
-    loopOptions(options, MENU_TYPE_SUBMENU, "NRF24");
+        selectedIdx = loopOptions(options, MENU_TYPE_SUBMENU, "NRF24", selectedIdx);
+        if (selectedIdx < 0 || returnToMenu) break;
+    }
 }
 
 void NRF24Menu::configMenu() {
@@ -37,12 +50,17 @@ void NRF24Menu::configMenu() {
     for (size_t i = 0; i < bruceConfigPins.NRF24_presets.size(); i++) {
         options.push_back(
             {bruceConfigPins.NRF24_presets[i].label,
-             [this, i]() {
-                 bruceConfigPins.applySpiPreset(bruceConfigPins.NRF24_presets[i], true, true);
+             [i]() {
+                 const auto preset = bruceConfigPins.NRF24_presets[i];
+                 bruceConfigPins.applySpiPreset(preset, true, true);
+                 const char *badge =
+                     preset.shortLabel ? preset.shortLabel : (preset.label ? preset.label : "NRF24");
+                 displaySuccess(String(badge) + " Ready");
+                 delay(450);
              }}
         );
     }
-    options.push_back({"Back", [this]() { optionsMenu(); }});
+    options.push_back({"Back", []() {}});
 
     loopOptions(options, MENU_TYPE_SUBMENU, "RF Config", idx);
 }

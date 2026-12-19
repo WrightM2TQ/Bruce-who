@@ -191,7 +191,6 @@ public:
     enum class BandSwitchPolicy : uint8_t {
         NONE = 0,
         GPIO_AND_GDO2_3BAND = 1, // Dual-line 3-band (<360 / 360..600 / >600 MHz) via GPIO + CC1101 GDO2
-        GDO2_SINGLE_2BAND = 2,   // Single-line 2-band (<=600 / >600 MHz) via CC1101 GDO2 only
     };
 
     // An alternate wiring a board can offer for CC1101_bus/NRF24_bus (e.g. a legacy Grove module
@@ -208,9 +207,6 @@ public:
         SPIPins companionPins = {};
         // Optional short badge for top-bar display; falls back to label if nullptr.
         const char *shortLabel = nullptr;
-        // Optional IR pin overrides (-1 = leave unchanged).
-        int irRxPin = -1;
-        int irTxPin = -1;
         // Optional default frequency (<= 0.0f = keep valid rfFreq, fallback 433.92f) and scan range (-1 = keep).
         float defaultFreq = 0.0f;
         int defaultScanRange = -1;
@@ -348,6 +344,7 @@ public:
     void setRfFxdFreq(float value);
     void setRfScanRange(int value, int fxdFreq = 0);
     void validateRfScanRangeValue();
+    static int scanRangeForFrequency(float mhz);
     int findActiveCC1101PresetIndex() const;
     int findActiveNRF24PresetIndex() const;
     const SPIPinPreset *getActiveRfPreset() const;

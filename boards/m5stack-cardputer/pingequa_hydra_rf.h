@@ -14,9 +14,8 @@
 #define PINGEQUA_HYDRA_NRF24_CS_PIN 6
 #define PINGEQUA_HYDRA_NRF24_CE_PIN 4
 
-#define PINGEQUA_HYDRA_IR_RX_PIN 3
-#define PINGEQUA_CARDPUTER_DEFAULT_IR_RX 1
-#define PINGEQUA_CARDPUTER_DEFAULT_IR_TX 44
+// Official M5 Cap POWER_EN pin (kept INPUT / released to avoid contention; Hydra RF has no IR RX on G3)
+#define PINGEQUA_M5CAP_POWER_EN_PIN 3
 
 #define PINGEQUA_HYDRA_WIKI_URL "https://wiki.pingequa.com/hydra-rf"
 

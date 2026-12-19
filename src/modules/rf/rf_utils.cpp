@@ -266,17 +266,6 @@ void applyActiveRfBandSwitch(float frequencyMHz) {
         s_rfPresetLabelCache = preset->label;
         s_rfBandCache = band;
         delayMicroseconds(50);
-    } else if (preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::GDO2_SINGLE_2BAND) {
-        const uint8_t band = (frequencyMHz <= 600.0f) ? 0 : 1;
-        if (s_rfPolicyCache == preset->bandSwitchPolicy && s_rfPresetLabelCache == preset->label &&
-            s_rfBandCache == band) {
-            return;
-        }
-        ELECHOUSE_cc1101.SpiWriteReg(CC1101_IOCFG2, (band == 1) ? 0x6F : 0x2F);
-        s_rfPolicyCache = preset->bandSwitchPolicy;
-        s_rfPresetLabelCache = preset->label;
-        s_rfBandCache = band;
-        delayMicroseconds(50);
     }
 }
 
@@ -299,8 +288,7 @@ bool isLegacyCapCc1101Active(int capSsPin) {
     if (bruceConfigPins.CC1101_bus.cs != (gpio_num_t)capSsPin) return false;
     const BruceConfigPins::SPIPinPreset *preset = bruceConfigPins.getActiveRfPreset();
     if (!preset) return true;
-    return preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::NONE &&
-           preset->irTxPin < 0 && preset->irRxPin < 0;
+    return preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::NONE;
 }
 
 bool initRfModule(String mode, float frequency) {
@@ -354,7 +342,7 @@ bool initRfModule(String mode, float frequency) {
 #endif
             }
 #endif
-            displayError("CC1101 not found");
+            if (mode != "probe") displayError("CC1101 not found");
             Serial.println("cc1101 Connection Error");
             return false;
         }
@@ -661,20 +649,84 @@ rmt_channel_handle_t setup_rf_rx(bool radioReady) {
     return rx_channel;
 }
 
-bool setMHZMenu() {
-    if (bruceConfigPins.rfModule != CC1101_SPI_MODULE) return false;
-    if (check(SelPress)) {
-        options = {};
+static bool pickQuickSubGhzFrequency(float currentFreq, float &outFreq) {
+    int action = 0;
+    float chosenFreq = currentFreq;
+    int idx = 4;
+    if (fabsf(currentFreq - 315.00f) < 0.05f) idx = 0;
+    else if (fabsf(currentFreq - 433.92f) < 0.05f) idx = 1;
+    else if (fabsf(currentFreq - 868.35f) < 0.05f) idx = 2;
+    else if (fabsf(currentFreq - 915.00f) < 0.05f) idx = 3;
+
+    options = {
+        {"315.00 MHz",
+         [&]() {
+             chosenFreq = 315.00f;
+             action = 1;
+         }                            },
+        {"433.92 MHz",
+         [&]() {
+             chosenFreq = 433.92f;
+             action = 1;
+         }                            },
+        {"868.35 MHz",
+         [&]() {
+             chosenFreq = 868.35f;
+             action = 1;
+         }                            },
+        {"915.00 MHz",
+         [&]() {
+             chosenFreq = 915.00f;
+             action = 1;
+         }                            },
+        {"More Presets...", [&]() { action = 2; }},
+    };
+    loopOptions(options, idx);
+    options.clear();
+
+    if (action == 1) {
+        outFreq = chosenFreq;
+        return true;
+    }
+
+    if (action == 2) {
+        constexpr int kFreqCount =
+            (int)(sizeof(subghz_frequency_list) / sizeof(subghz_frequency_list[0]));
+        char labels[kFreqCount][16];
         int ind = 0;
-        int arraySize = sizeof(subghz_frequency_list) / sizeof(subghz_frequency_list[0]);
-        for (int i = 0; i < arraySize; i++) {
-            if (subghz_frequency_list[i] - bruceConfigPins.rfFreq < 0.1) ind = i;
-            String tmp = String(subghz_frequency_list[i], 2) + "Mhz";
-            options.push_back({tmp.c_str(), [=]() { bruceConfigPins.rfFreq = subghz_frequency_list[i]; }});
+        float minDiff = 9999.0f;
+        bool picked = false;
+        for (int i = 0; i < kFreqCount; i++) {
+            snprintf(labels[i], sizeof(labels[i]), "%.2f MHz", subghz_frequency_list[i]);
+            const float diff = fabsf(subghz_frequency_list[i] - currentFreq);
+            if (diff < minDiff) {
+                minDiff = diff;
+                ind = i;
+            }
+            options.push_back({labels[i], [&, i]() {
+                                   chosenFreq = subghz_frequency_list[i];
+                                   picked = true;
+                               }});
         }
         loopOptions(options, ind);
         options.clear();
-        setMHZ(bruceConfigPins.rfFreq);
+        if (picked) {
+            outFreq = chosenFreq;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool setMHZMenu() {
+    if (bruceConfigPins.rfModule != CC1101_SPI_MODULE) return false;
+    if (check(SelPress)) {
+        float chosenFreq = bruceConfigPins.rfFreq;
+        if (pickQuickSubGhzFrequency(bruceConfigPins.rfFreq, chosenFreq)) {
+            bruceConfigPins.rfFreq = chosenFreq;
+            bruceConfigPins.rfScanRange = BruceConfigPins::scanRangeForFrequency(chosenFreq);
+            setMHZ(bruceConfigPins.rfFreq);
+        }
         return true;
     }
     return false;
@@ -698,18 +750,11 @@ void rf_range_selection(float currentFrequency) {
     options.clear();
 
     if (option == 1) { // Fixed Frequency Selector
-        options = {};
-        int ind = 0;
-        int arraySize = sizeof(subghz_frequency_list) / sizeof(subghz_frequency_list[0]);
-        for (int i = 0; i < arraySize; i++) {
-            String tmp = String(subghz_frequency_list[i], 2) + "Mhz";
-            if (int(freq * 100) == int(subghz_frequency_list[i] * 100)) ind = i;
-            options.push_back({tmp.c_str(), [=]() {
-                                   bruceConfigPins.setRfFreq(subghz_frequency_list[i], 1);
-                               }});
+        float chosenFreq = freq;
+        if (pickQuickSubGhzFrequency(freq, chosenFreq)) {
+            bruceConfigPins.rfScanRange = BruceConfigPins::scanRangeForFrequency(chosenFreq);
+            bruceConfigPins.setRfFreq(chosenFreq, 1);
         }
-        loopOptions(options, ind);
-        options.clear();
     }
 
     if (bruceConfigPins.rfFxdFreq) displayTextLine("Scan freq set to " + String(bruceConfigPins.rfFreq));

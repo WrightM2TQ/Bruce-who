@@ -726,9 +726,13 @@ bool applySelectedRfPreset(int presetIdx) {
     const BruceConfigPins prevConfig = bruceConfigPins;
     const BruceConfigPins::SPIPinPreset preset = bruceConfigPins.CC1101_presets[presetIdx];
     bruceConfigPins.applySpiPreset(preset, false, false);
-    if (initRfModule()) {
+    if (initRfModule("probe")) {
         bruceConfigPins.saveFile();
         deinitRfModule();
+        const char *badge =
+            preset.shortLabel ? preset.shortLabel : (preset.label ? preset.label : "RF Module");
+        displaySuccess(String(badge) + " Ready");
+        delay(450);
         return true;
     }
     // Probe failed: clean up probed preset pins and roll back in-memory config so failed
@@ -739,8 +743,13 @@ bool applySelectedRfPreset(int presetIdx) {
         restored->onSelect();
     }
     if (preset.onProbeFail && preset.onProbeFail()) return true;
-    displayError("CC1101 not found", true);
-    if (preset.wiringQrUrl && preset.wiringQrUrl[0] != '\0') qrcode_display(preset.wiringQrUrl);
+    if (preset.wiringQrUrl && preset.wiringQrUrl[0] != '\0') {
+        const char *modName =
+            preset.shortLabel ? preset.shortLabel : (preset.label ? preset.label : "RF Module");
+        qrcode_display_card(preset.wiringQrUrl, "CC1101 Not Found", modName, "Power OFF & reseat");
+    } else {
+        displayError("CC1101 not found", true);
+    }
     if (prevConfig.rfModule == CC1101_SPI_MODULE) { return true; }
     return false;
 }
@@ -828,6 +837,7 @@ void setRFFreqMenu() {
     options.clear();
 
     if (action == 1) {
+        bruceConfigPins.rfScanRange = BruceConfigPins::scanRangeForFrequency(chosenFreq);
         bruceConfigPins.setRfFreq(chosenFreq);
         return;
     }
@@ -853,7 +863,10 @@ void setRFFreqMenu() {
         }
         loopOptions(options, presetInd);
         options.clear();
-        if (picked) bruceConfigPins.setRfFreq(chosenFreq);
+        if (picked) {
+            bruceConfigPins.rfScanRange = BruceConfigPins::scanRangeForFrequency(chosenFreq);
+            bruceConfigPins.setRfFreq(chosenFreq);
+        }
         return;
     }
 
@@ -863,11 +876,13 @@ void setRFFreqMenu() {
         if (freq_str.length() > 1) {
             float result = freq_str.toFloat(); // returns 0 if not valid
             if (result >= 280.0f && result <= 928.0f) {
+                bruceConfigPins.rfScanRange = BruceConfigPins::scanRangeForFrequency(result);
                 bruceConfigPins.setRfFreq(result);
                 return;
             }
         }
         displayError("Invalid frequency");
+        bruceConfigPins.rfScanRange = BruceConfigPins::scanRangeForFrequency(433.92f);
         bruceConfigPins.setRfFreq(433.92f); // reset to default
         delay(1000);
     }

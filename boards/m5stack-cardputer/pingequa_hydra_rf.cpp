@@ -61,7 +61,7 @@ bool pingequaHydraIsActive() {
 void pingequaHydraPreStorageSetup() {
     if (!UseTCA8418) return;
     // Safe pre-SD state across Hydra RF, official M5 Cap, and Scout Cap v1.0 (zero G4 drive, zero G5 contention).
-    pinMode(PINGEQUA_HYDRA_IR_RX_PIN, INPUT);
+    pinMode(PINGEQUA_M5CAP_POWER_EN_PIN, INPUT);
     pinMode(PINGEQUA_HYDRA_NRF24_CE_PIN, INPUT);
     pinMode(PINGEQUA_HYDRA_CC1101_GDO0_PIN, INPUT);
     pinMode(PINGEQUA_HYDRA_NRF24_CS_PIN, INPUT_PULLUP);
@@ -94,20 +94,18 @@ void pingequaHydraOnSelect() {
     pinMode(PINGEQUA_HYDRA_NRF24_CE_PIN, INPUT);
 
     pinMode(PINGEQUA_HYDRA_CC1101_GDO0_PIN, INPUT);
-    pinMode(PINGEQUA_HYDRA_IR_RX_PIN, INPUT);
+    pinMode(PINGEQUA_M5CAP_POWER_EN_PIN, INPUT);
     pinMode(PINGEQUA_HYDRA_SW_PIN, INPUT);
     deassertSdCardCs();
 }
 
 void pingequaHydraOnDeselect() {
     if (!UseTCA8418) return;
-    bruceConfigPins.irRx = PINGEQUA_CARDPUTER_DEFAULT_IR_RX;
-    bruceConfigPins.irTx = PINGEQUA_CARDPUTER_DEFAULT_IR_TX;
     if (bruceConfigPins.CC1101_bus.cs == (gpio_num_t)PINGEQUA_HYDRA_CC1101_CS_PIN) {
         bruceConfigPins.CC1101_bus.cs = GPIO_NUM_NC;
     }
 
-    pinMode(PINGEQUA_HYDRA_IR_RX_PIN, INPUT);
+    pinMode(PINGEQUA_M5CAP_POWER_EN_PIN, INPUT);
     digitalWrite(PINGEQUA_HYDRA_NRF24_CE_PIN, LOW);
     pinMode(PINGEQUA_HYDRA_NRF24_CE_PIN, INPUT);
     pinMode(PINGEQUA_HYDRA_CC1101_GDO0_PIN, INPUT);
@@ -241,15 +239,40 @@ bool pingequaM5CapProbeFailRescue() {
         bruceConfig.priColor
     );
     if (choice == 1) {
+        static const char *kHydraLabels[3] = {
+            "PINGEQUA Hydra RF 424",
+            "PINGEQUA Hydra RF 824",
+            "PINGEQUA Hydra RF 924",
+        };
+        int defaultModel = 0;
+        if (bruceConfigPins.rfFreq > 890.0f) defaultModel = 2;
+        else if (bruceConfigPins.rfFreq >= 779.0f) defaultModel = 1;
+
+        int chosenModel = -1;
+        options = {
+            {"Hydra RF 424 (433M)", [&]() { chosenModel = 0; }},
+            {"Hydra RF 824 (868M)", [&]() { chosenModel = 1; }},
+            {"Hydra RF 924 (915M)", [&]() { chosenModel = 2; }},
+            {"Cancel",              [&]() { chosenModel = -1; }},
+        };
+        loopOptions(options, defaultModel);
+        options.clear();
+
+        if (chosenModel < 0 || chosenModel > 2) {
+            restoreRolledBackPins();
+            return true;
+        }
+
         const BruceConfigPins beforeRescue = bruceConfigPins;
         for (const auto &p : bruceConfigPins.CC1101_presets) {
-            if (p.label && strcmp(p.label, "PINGEQUA Hydra RF") == 0) {
+            if (p.label && strcmp(p.label, kHydraLabels[chosenModel]) == 0) {
                 bruceConfigPins.applySpiPreset(p, false, false);
-                if (initRfModule()) {
+                if (initRfModule("probe")) {
                     bruceConfigPins.saveFile();
                     deinitRfModule();
-                    displaySuccess("PINGEQUA Hydra RF Ready");
-                    delay(600);
+                    const char *badge = p.shortLabel ? p.shortLabel : p.label;
+                    displaySuccess(String(badge) + " Ready");
+                    delay(500);
                     return true;
                 }
                 pingequaHydraOnDeselect();
@@ -268,7 +291,7 @@ bool pingequaM5CapProbeFailRescue() {
 void pingequaHydraRegisterPresets() {
     if (!UseTCA8418) return;
     for (const auto &p : bruceConfigPins.CC1101_presets) {
-        if (p.label && strcmp(p.label, "PINGEQUA Hydra RF") == 0) return;
+        if (p.label && strcmp(p.label, "PINGEQUA Hydra RF 424") == 0) return;
     }
 
     for (auto &p : bruceConfigPins.CC1101_presets) {
@@ -295,29 +318,48 @@ void pingequaHydraRegisterPresets() {
         GPIO_NUM_NC
     );
 
-    BruceConfigPins::SPIPinPreset ccPreset;
-    ccPreset.label = "PINGEQUA Hydra RF";
-    ccPreset.pins = ccPins;
-    ccPreset.wiringQrUrl = PINGEQUA_HYDRA_WIKI_URL;
-    ccPreset.hasCompanionPins = true;
-    ccPreset.companionPins = nrfPins;
-    ccPreset.shortLabel = "PINGEQUA Hydra";
-    ccPreset.irRxPin = PINGEQUA_HYDRA_IR_RX_PIN;
-    ccPreset.irTxPin = -1;
-    ccPreset.defaultFreq = 0.0f;
-    ccPreset.defaultScanRange = 3;
-    ccPreset.bandSwitchPolicy = BruceConfigPins::BandSwitchPolicy::GPIO_AND_GDO2_3BAND;
-    ccPreset.bandSwitchPin = PINGEQUA_HYDRA_SW_PIN;
-    ccPreset.onSelect = &pingequaHydraOnSelect;
-    ccPreset.onDeselect = &pingequaHydraOnDeselect;
-    ccPreset.onNrf24Enter = &pingequaHydraOnNrf24Enter;
-    ccPreset.onNrf24Exit = &pingequaHydraOnNrf24Exit;
-    bruceConfigPins.CC1101_presets.push_back(ccPreset);
+    auto makeHydraPreset = [&](const char *label,
+                               const char *shortLabel,
+                               float freq,
+                               int scanRange,
+                               bool forNrfMenu) {
+        BruceConfigPins::SPIPinPreset p;
+        p.label = label;
+        p.pins = forNrfMenu ? nrfPins : ccPins;
+        p.wiringQrUrl = PINGEQUA_HYDRA_WIKI_URL;
+        p.hasCompanionPins = true;
+        p.companionPins = forNrfMenu ? ccPins : nrfPins;
+        p.shortLabel = shortLabel;
+        p.defaultFreq = freq;
+        p.defaultScanRange = scanRange;
+        p.bandSwitchPolicy = BruceConfigPins::BandSwitchPolicy::GPIO_AND_GDO2_3BAND;
+        p.bandSwitchPin = PINGEQUA_HYDRA_SW_PIN;
+        p.onSelect = &pingequaHydraOnSelect;
+        p.onDeselect = &pingequaHydraOnDeselect;
+        p.onNrf24Enter = &pingequaHydraOnNrf24Enter;
+        p.onNrf24Exit = &pingequaHydraOnNrf24Exit;
+        return p;
+    };
 
-    BruceConfigPins::SPIPinPreset nrfPreset = ccPreset;
-    nrfPreset.pins = nrfPins;
-    nrfPreset.companionPins = ccPins;
-    bruceConfigPins.NRF24_presets.push_back(nrfPreset);
+    bruceConfigPins.CC1101_presets.push_back(
+        makeHydraPreset("PINGEQUA Hydra RF 424", "PINGEQUA Hydra 424", 433.92f, 1, false)
+    );
+    bruceConfigPins.CC1101_presets.push_back(
+        makeHydraPreset("PINGEQUA Hydra RF 824", "PINGEQUA Hydra 824", 868.35f, 2, false)
+    );
+    bruceConfigPins.CC1101_presets.push_back(
+        makeHydraPreset("PINGEQUA Hydra RF 924", "PINGEQUA Hydra 924", 915.00f, 2, false)
+    );
+
+    bruceConfigPins.NRF24_presets.push_back(
+        makeHydraPreset("PINGEQUA Hydra RF 424", "PINGEQUA Hydra 424", 433.92f, 1, true)
+    );
+    bruceConfigPins.NRF24_presets.push_back(
+        makeHydraPreset("PINGEQUA Hydra RF 824", "PINGEQUA Hydra 824", 868.35f, 2, true)
+    );
+    bruceConfigPins.NRF24_presets.push_back(
+        makeHydraPreset("PINGEQUA Hydra RF 924", "PINGEQUA Hydra 924", 915.00f, 2, true)
+    );
 }
 
 void pingequaHydraPostSetup() {

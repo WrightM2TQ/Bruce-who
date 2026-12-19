@@ -1136,7 +1136,8 @@ int loopOptions(
             }
             if (chosen >= options.size() || !options[chosen].enabled) continue;
             Serial.println("Selected: " + String(options[chosen].label));
-            options[chosen].operation();
+            auto op = options[chosen].operation;
+            if (op) op();
             break;
         }
         // interpreter_start -> running the interpreter

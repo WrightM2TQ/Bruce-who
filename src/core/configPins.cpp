@@ -594,6 +594,12 @@ void BruceConfigPins::validateRfScanRangeValue() {
     if (rfScanRange < 0 || rfScanRange > 3) rfScanRange = 3;
 }
 
+int BruceConfigPins::scanRangeForFrequency(float mhz) {
+    if (mhz < 360.0f) return 0;  // 300-348 MHz
+    if (mhz <= 600.0f) return 1; // 387-464 MHz
+    return 2;                    // 779-928 MHz
+}
+
 static bool spiBusMatchesPreset(const BruceConfigPins::SPIPins &bus, const BruceConfigPins::SPIPins &p) {
     return bus.sck == p.sck && bus.miso == p.miso && bus.mosi == p.mosi && bus.cs == p.cs &&
            bus.io0 == p.io0;
@@ -706,9 +712,6 @@ void BruceConfigPins::applySpiPreset(const SPIPinPreset &preset, bool fromNrf24M
         NRF24_bus = preset.pins;
         if (preset.hasCompanionPins) CC1101_bus = preset.companionPins;
     }
-
-    if (preset.irRxPin >= 0) irRx = preset.irRxPin;
-    if (preset.irTxPin >= 0) irTx = preset.irTxPin;
 
     if (!fromNrf24Menu || preset.hasCompanionPins) {
         rfModule = CC1101_SPI_MODULE;

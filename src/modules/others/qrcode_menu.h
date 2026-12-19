@@ -4,6 +4,12 @@
 #include <Arduino.h>
 
 void qrcode_display(const String &qrcodeUrl);
+void qrcode_display_card(
+    const String &qrcodeUrl,
+    const String &title,
+    const String &moduleName,
+    const String &hint
+);
 void pix_qrcode();
 void qrcode_menu();
 void custom_qrcode_menu();
