@@ -44,6 +44,44 @@ void _setup_gpio() {
     }; // sck,miso,mosi,cs(ss),ce
     bruceConfigPins.SDCARD_bus = {(gpio_num_t)5, (gpio_num_t)4, (gpio_num_t)6, (gpio_num_t)7
     }; // sck,miso,mosi,cs
+    {
+        auto onStickS3NrfEnter = +[]() {
+            pinMode(2, OUTPUT);
+            digitalWrite(2, HIGH);
+            pinMode(7, OUTPUT);
+            digitalWrite(7, HIGH);
+        };
+        auto onStickS3NrfExit = +[]() {
+            pinMode(8, OUTPUT);
+            digitalWrite(8, HIGH);
+            pinMode(1, OUTPUT);
+            digitalWrite(1, LOW);
+        };
+        auto makeStickS3Preset = [&](const char *name, float freq, int scanRange, bool forNrfMenu) {
+            BruceConfigPins::SPIPinPreset p;
+            p.label = name;
+            p.pins = forNrfMenu ? bruceConfigPins.NRF24_bus : bruceConfigPins.CC1101_bus;
+            p.wiringQrUrl = "https://wiki.pingequa.com/rf-pack";
+            p.hasCompanionPins = true;
+            p.companionPins = forNrfMenu ? bruceConfigPins.CC1101_bus : bruceConfigPins.NRF24_bus;
+            p.shortLabel = name;
+            p.defaultFreq = freq;
+            p.defaultScanRange = scanRange;
+            p.onNrf24Enter = onStickS3NrfEnter;
+            p.onNrf24Exit = onStickS3NrfExit;
+            return p;
+        };
+        bruceConfigPins.CC1101_presets = {
+            makeStickS3Preset("PINGEQUA RF 424", 433.92f, 1, false),
+            makeStickS3Preset("PINGEQUA RF 824", 868.35f, 2, false),
+            makeStickS3Preset("PINGEQUA RF 924", 915.00f, 2, false),
+        };
+        bruceConfigPins.NRF24_presets = {
+            makeStickS3Preset("PINGEQUA RF 424", 433.92f, 1, true),
+            makeStickS3Preset("PINGEQUA RF 824", 868.35f, 2, true),
+            makeStickS3Preset("PINGEQUA RF 924", 915.00f, 2, true),
+        };
+    }
 #if !defined(LITE_VERSION)
     bruceConfigPins.W5500_bus = {
         (gpio_num_t)5, (gpio_num_t)4, (gpio_num_t)6, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC
@@ -79,6 +117,8 @@ void _setup_gpio() {
     digitalWrite(2, HIGH); // CC1101 CS
     pinMode(8, OUTPUT);
     digitalWrite(8, HIGH); // nRF24L01 CS
+    pinMode(1, OUTPUT);
+    digitalWrite(1, LOW); // nRF24L01 CE deterministic low on boot
     pinMode(43, OUTPUT);
     digitalWrite(43, HIGH); // PN532 CS
     pinMode(9, OUTPUT);

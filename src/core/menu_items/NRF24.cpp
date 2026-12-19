@@ -6,14 +6,24 @@
 #include "modules/NRF24/nrf_mousejack.h"
 #include "modules/NRF24/nrf_spectrum.h"
 
+static void runNrf24Action(void (*fn)()) {
+    const BruceConfigPins::SPIPinPreset *preset = bruceConfigPins.getActiveNrf24Preset();
+    if (!preset) preset = bruceConfigPins.getActiveRfPreset();
+    if (preset && preset->onNrf24Enter) preset->onNrf24Enter();
+    fn();
+    preset = bruceConfigPins.getActiveNrf24Preset();
+    if (!preset) preset = bruceConfigPins.getActiveRfPreset();
+    if (preset && preset->onNrf24Exit) preset->onNrf24Exit();
+}
+
 void NRF24Menu::optionsMenu() {
     options.clear();
     options.push_back({"Information", nrf_info});
-    options.push_back({"Spectrum", nrf_spectrum});
+    options.push_back({"Spectrum", []() { runNrf24Action(nrf_spectrum); }});
     #if !defined(LITE_VERSION)
-    options.push_back({"MouseJack", nrf_mousejack});
+    options.push_back({"MouseJack", []() { runNrf24Action(nrf_mousejack); }});
     #endif
-    options.push_back({"NRF Jammer", nrf_jammer});
+    options.push_back({"NRF Jammer", []() { runNrf24Action(nrf_jammer); }});
 
     if (!bruceConfigPins.NRF24_presets.empty())
         options.push_back({"Config pins", [this]() { configMenu(); }});
@@ -24,22 +34,15 @@ void NRF24Menu::optionsMenu() {
 }
 
 void NRF24Menu::configMenu() {
-    int idx = 0;
-    for (size_t i = 0; i < bruceConfigPins.NRF24_presets.size(); i++) {
-        const BruceConfigPins::SPIPins &p = bruceConfigPins.NRF24_presets[i].pins;
-        if (bruceConfigPins.NRF24_bus.sck == p.sck && bruceConfigPins.NRF24_bus.mosi == p.mosi &&
-            bruceConfigPins.NRF24_bus.cs == p.cs) {
-            idx = (int)i;
-            break;
-        }
-    }
+    int activeIdx = bruceConfigPins.findActiveNRF24PresetIndex();
+    int idx = (activeIdx >= 0) ? activeIdx : 0;
 
     options.clear();
     for (size_t i = 0; i < bruceConfigPins.NRF24_presets.size(); i++) {
         options.push_back(
             {bruceConfigPins.NRF24_presets[i].label,
              [this, i]() {
-                 bruceConfigPins.setNrf24Pins(bruceConfigPins.NRF24_presets[i].pins);
+                 bruceConfigPins.applySpiPreset(bruceConfigPins.NRF24_presets[i], true, true);
              }}
         );
     }

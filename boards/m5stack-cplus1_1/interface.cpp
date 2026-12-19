@@ -37,18 +37,37 @@ void _setup_gpio() {
     }; // sck,miso,mosi,cs(ss),ce
     bruceConfigPins.SDCARD_bus = {(gpio_num_t)0, (gpio_num_t)36, (gpio_num_t)26, (gpio_num_t)14
     }; // sck,miso,mosi,cs
-    // Alt wiring: CC1101/NRF24 dongle sharing the SD card's SPI bus instead of the Grove module
-    bruceConfigPins.CC1101_presets = {
-        {"Shared SPI",
-         {bruceConfigPins.SDCARD_bus.sck, bruceConfigPins.SDCARD_bus.miso, bruceConfigPins.SDCARD_bus.mosi,
-          GPIO_NUM_33, GPIO_NUM_32, GPIO_NUM_NC},
-         "https://github.com/pr3y/Bruce/blob/main/media/connections/cc1101_stick_SDCard.jpg"}
-    };
-    bruceConfigPins.NRF24_presets = {
-        {"Shared SPI",
-         {bruceConfigPins.SDCARD_bus.sck, bruceConfigPins.SDCARD_bus.miso, bruceConfigPins.SDCARD_bus.mosi,
-          GPIO_NUM_33, GPIO_NUM_32, GPIO_NUM_NC}}
-    };
+    // Alt wiring: CC1101/NRF24 dongle sharing the SD card's SPI bus instead of the Grove module,
+    // plus PINGEQUA Stick RF 424 top/Grove module (locks 433.92 MHz + 387-464 MHz narrowband scan).
+    {
+        BruceConfigPins::SPIPinPreset stickRfCc;
+        stickRfCc.label = "PINGEQUA Stick RF 424";
+        stickRfCc.pins = bruceConfigPins.CC1101_bus;
+        stickRfCc.wiringQrUrl = "https://wiki.pingequa.com/stick-rf";
+        stickRfCc.hasCompanionPins = true;
+        stickRfCc.companionPins = bruceConfigPins.NRF24_bus;
+        stickRfCc.shortLabel = "PINGEQUA Stick 424";
+        stickRfCc.defaultFreq = 433.92f;
+        stickRfCc.defaultScanRange = 1;
+
+        BruceConfigPins::SPIPinPreset stickRfNrf = stickRfCc;
+        stickRfNrf.pins = bruceConfigPins.NRF24_bus;
+        stickRfNrf.companionPins = bruceConfigPins.CC1101_bus;
+
+        bruceConfigPins.CC1101_presets = {
+            {"Shared SPI",
+             {bruceConfigPins.SDCARD_bus.sck, bruceConfigPins.SDCARD_bus.miso, bruceConfigPins.SDCARD_bus.mosi,
+              GPIO_NUM_33, GPIO_NUM_32, GPIO_NUM_NC},
+             "https://github.com/pr3y/Bruce/blob/main/media/connections/cc1101_stick_SDCard.jpg"},
+            stickRfCc,
+        };
+        bruceConfigPins.NRF24_presets = {
+            {"Shared SPI",
+             {bruceConfigPins.SDCARD_bus.sck, bruceConfigPins.SDCARD_bus.miso, bruceConfigPins.SDCARD_bus.mosi,
+              GPIO_NUM_33, GPIO_NUM_32, GPIO_NUM_NC}},
+            stickRfNrf,
+        };
+    }
 #if !defined(LITE_VERSION)
     bruceConfigPins.W5500_bus = {
         (gpio_num_t)0, (gpio_num_t)36, (gpio_num_t)26, (gpio_num_t)33, (gpio_num_t)25, GPIO_NUM_NC

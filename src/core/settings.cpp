@@ -722,20 +722,13 @@ void setEvilGatewayIp() {
 **  Handles Menu to set the RF module in use
 **********************************************************************/
 void setRFModuleMenu() {
-    int result = 0;
+    int result = -1;
     int idx = 0;
     int presetIdx = -1; // -1 = plain "CC1101" (board's default CC1101_bus wiring, set in _setup_gpio())
     if (bruceConfigPins.rfModule == M5_RF_MODULE) idx = 0;
     else if (bruceConfigPins.rfModule == CC1101_SPI_MODULE) {
-        idx = 1;
-        for (size_t i = 0; i < bruceConfigPins.CC1101_presets.size(); i++) {
-            const BruceConfigPins::SPIPins &p = bruceConfigPins.CC1101_presets[i].pins;
-            if (bruceConfigPins.CC1101_bus.sck == p.sck && bruceConfigPins.CC1101_bus.mosi == p.mosi &&
-                bruceConfigPins.CC1101_bus.cs == p.cs) {
-                idx = 2 + (int)i;
-                break;
-            }
-        }
+        int activePreset = bruceConfigPins.findActiveCC1101PresetIndex();
+        idx = (activePreset >= 0) ? (2 + activePreset) : 1;
     }
 
     options = {
@@ -749,24 +742,45 @@ void setRFModuleMenu() {
                            }});
     }
     loopOptions(options, idx);
+    if (result < 0) return;
+
     if (result == CC1101_SPI_MODULE) {
         if (presetIdx >= 0) {
+            const BruceConfigPins prevConfig = bruceConfigPins;
             const BruceConfigPins::SPIPinPreset &preset = bruceConfigPins.CC1101_presets[presetIdx];
-            bruceConfigPins.setCC1101Pins(preset.pins);
-            bruceConfigPins.setNrf24Pins(preset.pins);
+            bruceConfigPins.applySpiPreset(preset, false, false);
+            if (initRfModule()) {
+                bruceConfigPins.saveFile();
+                deinitRfModule();
+                return;
+            }
+            // Probe failed: clean up probed preset pins and roll back in-memory config so failed
+            // presets never pollute NRF24_bus / CC1101_bus / rfFreq / rfScanRange in /brucePins.conf.
+            if (preset.onDeselect) preset.onDeselect();
+            bruceConfigPins = prevConfig;
+            if (const auto *restored = bruceConfigPins.getActiveRfPreset(); restored && restored->onSelect) {
+                restored->onSelect();
+            }
+            if (preset.onProbeFail && preset.onProbeFail()) return;
+            displayError("CC1101 not found", true);
+            if (preset.wiringQrUrl) qrcode_display(preset.wiringQrUrl);
+            if (prevConfig.rfModule == CC1101_SPI_MODULE && prevConfig.getActiveRfPreset() != nullptr) {
+                return;
+            }
+        } else {
+            bruceConfigPins.deselectActiveRfPreset(false);
+            if (initRfModule()) {
+                bruceConfigPins.setRfModule(CC1101_SPI_MODULE);
+                deinitRfModule();
+                return;
+            }
+            displayError("CC1101 not found", true);
         }
-        if (initRfModule()) {
-            bruceConfigPins.setRfModule(CC1101_SPI_MODULE);
-            deinitRfModule();
-            return;
-        }
-        // else display an error
-        displayError("CC1101 not found", true);
-        if (presetIdx >= 0 && bruceConfigPins.CC1101_presets[presetIdx].wiringQrUrl)
-            qrcode_display(bruceConfigPins.CC1101_presets[presetIdx].wiringQrUrl);
-        while (!check(AnyKeyPress)) vTaskDelay(50 / portTICK_PERIOD_MS);
+    } else {
+        bruceConfigPins.deselectActiveRfPreset(false);
     }
-    // fallback to "M5 RF433T/R" on errors
+    // fallback to "M5 RF433T/R" on explicit selection or unconfigured probe errors
+    bruceConfigPins.deselectActiveRfPreset(false);
     bruceConfigPins.setRfModule(M5_RF_MODULE);
 }
 
@@ -775,20 +789,86 @@ void setRFModuleMenu() {
 **  Handles Menu to set the default frequency for the RF module
 **********************************************************************/
 void setRFFreqMenu() {
-    float result = 433.92;
-    String freq_str = num_keyboard(String(bruceConfigPins.rfFreq), 10, "Default frequency:");
-    if (freq_str == "\x1B") return;
-    if (freq_str.length() > 1) {
-        result = freq_str.toFloat();          // returns 0 if not valid
-        if (result >= 280 && result <= 928) { // TODO: check valid freq according to current module?
-            bruceConfigPins.setRfFreq(result);
-            return;
-        }
+    int action = 0;
+    float chosenFreq = bruceConfigPins.rfFreq;
+    int idx = 4;
+    if (fabsf(chosenFreq - 315.00f) < 0.05f) idx = 0;
+    else if (fabsf(chosenFreq - 433.92f) < 0.05f) idx = 1;
+    else if (fabsf(chosenFreq - 868.35f) < 0.05f) idx = 2;
+    else if (fabsf(chosenFreq - 915.00f) < 0.05f) idx = 3;
+
+    options = {
+        {"315.00 MHz",
+         [&]() {
+             chosenFreq = 315.00f;
+             action = 1;
+         }                            },
+        {"433.92 MHz",
+         [&]() {
+             chosenFreq = 433.92f;
+             action = 1;
+         }                            },
+        {"868.35 MHz",
+         [&]() {
+             chosenFreq = 868.35f;
+             action = 1;
+         }                            },
+        {"915.00 MHz",
+         [&]() {
+             chosenFreq = 915.00f;
+             action = 1;
+         }                            },
+        {"More Presets...", [&]() { action = 2; }},
+        {"Custom Input...", [&]() { action = 3; }},
+        {"Back",            [&]() { action = 0; }},
+    };
+    loopOptions(options, idx);
+    options.clear();
+
+    if (action == 1) {
+        bruceConfigPins.setRfFreq(chosenFreq);
+        return;
     }
-    // else
-    displayError("Invalid frequency");
-    bruceConfigPins.setRfFreq(433.92); // reset to default
-    delay(1000);
+
+    if (action == 2) {
+        constexpr int kFreqCount =
+            (int)(sizeof(subghz_frequency_list) / sizeof(subghz_frequency_list[0]));
+        char labels[kFreqCount][16];
+        int presetInd = 0;
+        float minDiff = 9999.0f;
+        bool picked = false;
+        for (int i = 0; i < kFreqCount; i++) {
+            snprintf(labels[i], sizeof(labels[i]), "%.2f MHz", subghz_frequency_list[i]);
+            float diff = fabsf(subghz_frequency_list[i] - bruceConfigPins.rfFreq);
+            if (diff < minDiff) {
+                minDiff = diff;
+                presetInd = i;
+            }
+            options.push_back({labels[i], [&, i]() {
+                                   chosenFreq = subghz_frequency_list[i];
+                                   picked = true;
+                               }});
+        }
+        loopOptions(options, presetInd);
+        options.clear();
+        if (picked) bruceConfigPins.setRfFreq(chosenFreq);
+        return;
+    }
+
+    if (action == 3) {
+        String freq_str = num_keyboard(String(bruceConfigPins.rfFreq, 2), 10, "Default frequency:");
+        if (freq_str == "\x1B") return;
+        if (freq_str.length() > 1) {
+            float result = freq_str.toFloat(); // returns 0 if not valid
+            if (result >= 280.0f && result <= 928.0f) {
+                bruceConfigPins.setRfFreq(result);
+                return;
+            }
+        }
+        displayError("Invalid frequency");
+        bruceConfigPins.setRfFreq(433.92f); // reset to default
+        delay(1000);
+    }
 }
 
 /*********************************************************************

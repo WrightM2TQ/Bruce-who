@@ -1,6 +1,7 @@
 #include "core/powerSave.h"
 #include "core/utils.h"
 #include "hal/bright/bright.h"
+#include "pingequa_hydra_rf.h"
 #include <Adafruit_TCA8418.h>
 #include <Keyboard.h>
 #include <Wire.h>
@@ -146,9 +147,15 @@ void _setup_gpio() {
 
     //    Keyboard.begin();
     pinMode(0, INPUT);
-    pinMode(5, OUTPUT);
-    // Set GPIO5 HIGH for SD card compatibility (thx for the tip @bmorcelli & 7h30th3r0n3)
-    digitalWrite(5, HIGH);
+    UseTCA8418 = pingequaHydraProbeAdvTca8418();
+    if (UseTCA8418) {
+        pingequaHydraRegisterPresets();
+        pingequaHydraPreStorageSetup();
+    } else {
+        pinMode(5, OUTPUT);
+        // Set GPIO5 HIGH for SD card compatibility (thx for the tip @bmorcelli & 7h30th3r0n3)
+        digitalWrite(5, HIGH);
+    }
 }
 volatile bool kb_interrupt = false;
 void IRAM_ATTR gpio_isr_handler(void *arg) {
@@ -227,10 +234,14 @@ void _post_setup_gpio() {
     applyBoardDefault(bruceConfigPins.NRF24_bus.cs, brucePinsSetupDefaults.NRF24_bus.cs, (gpio_num_t)6);
     applyBoardDefault(bruceConfigPins.NRF24_bus.io0, brucePinsSetupDefaults.NRF24_bus.io0, (gpio_num_t)4);
 
-    pinMode(bruceConfigPins.NRF24_bus.cs, OUTPUT);
-    pinMode(bruceConfigPins.LoRa_bus.cs, OUTPUT);
-    digitalWrite(bruceConfigPins.NRF24_bus.cs, HIGH);
-    digitalWrite(bruceConfigPins.LoRa_bus.cs, HIGH);
+#if !defined(LITE_VERSION)
+    if (bruceConfigPins.LoRa_bus.cs >= 0 &&
+        bruceConfigPins.LoRa_bus.cs != (gpio_num_t)PINGEQUA_HYDRA_CC1101_GDO0_PIN) {
+        pinMode(bruceConfigPins.LoRa_bus.cs, OUTPUT);
+        digitalWrite(bruceConfigPins.LoRa_bus.cs, HIGH);
+    }
+#endif
+    pingequaHydraPostSetup();
 
     tca.matrix(7, 8);
     tca.flush();

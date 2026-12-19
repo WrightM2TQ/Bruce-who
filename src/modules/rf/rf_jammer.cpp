@@ -441,11 +441,13 @@ void RFJammer::run_sweep_jammer() {
 
     // Start TX on first frequency
     ELECHOUSE_cc1101.setMHZ(currentFreq);
+    applyActiveRfBandSwitch(currentFreq);
     digitalWrite(nTransmitterPin, HIGH);
 
     while (sendRF) {
         // Sweep frequency
         ELECHOUSE_cc1101.setMHZ(currentFreq);
+        applyActiveRfBandSwitch(currentFreq);
 
         // TX burst at each frequency — 40 pulses with tight timing
         for (int burst = 0; burst < 40 && sendRF; burst++) {
@@ -506,6 +508,7 @@ void RFJammer::run_sweep_jammer() {
     digitalWrite(nTransmitterPin, LOW);
     // Restore original frequency
     ELECHOUSE_cc1101.setMHZ(baseFreq);
+    applyActiveRfBandSwitch(baseFreq);
 }
 
 void RFJammer::send_optimized_pulse(int width) {

@@ -234,15 +234,88 @@ void RfCodes::keeloq_step(uint16_t step) {
 
 // split_string + KeeloqKeystore moved to protocols/rf_keeloq.cpp.
 
+static uint8_t s_rfBandCache = 0xFF;
+static BruceConfigPins::BandSwitchPolicy s_rfPolicyCache = BruceConfigPins::BandSwitchPolicy::NONE;
+static const char *s_rfPresetLabelCache = nullptr;
+
+void resetActiveRfBandSwitchCache() {
+    s_rfBandCache = 0xFF;
+    s_rfPolicyCache = BruceConfigPins::BandSwitchPolicy::NONE;
+    s_rfPresetLabelCache = nullptr;
+}
+
+void applyActiveRfBandSwitch(float frequencyMHz) {
+    if (bruceConfigPins.rfModule != CC1101_SPI_MODULE) return;
+    const BruceConfigPins::SPIPinPreset *preset = bruceConfigPins.getActiveRfPreset();
+    if (!preset || preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::NONE) {
+        resetActiveRfBandSwitchCache();
+        return;
+    }
+
+    if (preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::HYDRA_V1_G15_GDO2) {
+        const uint8_t band = (frequencyMHz < 360.0f) ? 0 : ((frequencyMHz <= 600.0f) ? 1 : 2);
+        if (s_rfPolicyCache == preset->bandSwitchPolicy && s_rfPresetLabelCache == preset->label &&
+            s_rfBandCache == band) {
+            return;
+        }
+        const int swPin = (preset->bandSwitchPin >= 0) ? preset->bandSwitchPin : 15;
+        pinMode(swPin, OUTPUT);
+        digitalWrite(swPin, (band == 0) ? LOW : HIGH);
+        ELECHOUSE_cc1101.SpiWriteReg(CC1101_IOCFG2, (band == 2) ? 0x6F : 0x2F);
+        s_rfPolicyCache = preset->bandSwitchPolicy;
+        s_rfPresetLabelCache = preset->label;
+        s_rfBandCache = band;
+        delayMicroseconds(50);
+    } else if (preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::HYDRA_V2_GDO2_SINGLE) {
+        const uint8_t band = (frequencyMHz <= 600.0f) ? 0 : 1;
+        if (s_rfPolicyCache == preset->bandSwitchPolicy && s_rfPresetLabelCache == preset->label &&
+            s_rfBandCache == band) {
+            return;
+        }
+        ELECHOUSE_cc1101.SpiWriteReg(CC1101_IOCFG2, (band == 1) ? 0x6F : 0x2F);
+        s_rfPolicyCache = preset->bandSwitchPolicy;
+        s_rfPresetLabelCache = preset->label;
+        s_rfBandCache = band;
+        delayMicroseconds(50);
+    }
+}
+
+void parkSharedSpiCompanionCs(const BruceConfigPins::SPIPins &activeBus) {
+    auto sameSpi = [&](const BruceConfigPins::SPIPins &other) {
+        return other.sck == activeBus.sck && other.miso == activeBus.miso &&
+               other.mosi == activeBus.mosi && other.cs >= 0 && other.cs != activeBus.cs;
+    };
+    if (sameSpi(bruceConfigPins.NRF24_bus)) {
+        pinMode(bruceConfigPins.NRF24_bus.cs, OUTPUT);
+        digitalWrite(bruceConfigPins.NRF24_bus.cs, HIGH);
+    }
+    if (sameSpi(bruceConfigPins.SDCARD_bus)) {
+        pinMode(bruceConfigPins.SDCARD_bus.cs, OUTPUT);
+        digitalWrite(bruceConfigPins.SDCARD_bus.cs, HIGH);
+    }
+}
+
+bool isLegacyCapCc1101Active(int capSsPin) {
+    if (bruceConfigPins.CC1101_bus.cs != (gpio_num_t)capSsPin) return false;
+    const BruceConfigPins::SPIPinPreset *preset = bruceConfigPins.getActiveRfPreset();
+    if (!preset) return true;
+    return preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::NONE &&
+           preset->irTxPin < 0 && preset->irRxPin < 0;
+}
+
 bool initRfModule(String mode, float frequency) {
     // use default frequency if no one is passed
     if (!frequency) frequency = bruceConfigPins.rfFreq;
 
     if (bruceConfigPins.rfModule == CC1101_SPI_MODULE) { // CC1101 in use
+        resetActiveRfBandSwitchCache();
+        parkSharedSpiCompanionCs(bruceConfigPins.CC1101_bus);
 #ifdef CAP_CC1101_POWER_EN
         // M5Stack Cap CC1101: POWER_EN gates the whole cap, and the cap's ST25R3916
         // hangs off this same SPI bus, so park its CS high before we talk to the radio.
-        if (bruceConfigPins.CC1101_bus.cs == (gpio_num_t)CAP_CC1101_SS_PIN) {
+        // Excluded when a preset supplies its own bandSwitchPolicy or IR overrides (e.g. Hydra RF V2).
+        const bool legacyM5Cap = isLegacyCapCc1101Active(CAP_CC1101_SS_PIN);
+        if (legacyM5Cap) {
             pinMode(CAP_NFC_SS_PIN, OUTPUT);
             digitalWrite(CAP_NFC_SS_PIN, HIGH);
             pinMode(CAP_CC1101_POWER_EN, OUTPUT);
@@ -264,8 +337,23 @@ bool initRfModule(String mode, float frequency) {
         }
         ELECHOUSE_cc1101.Init();
         if (ELECHOUSE_cc1101.getCC1101()) { // Check the CC1101 Spi connection.
+            // Release GDO1/SO (MISO) to high-Z when CSn is high so shared-SPI SD/NRF24 aren't blocked.
+            ELECHOUSE_cc1101.SpiWriteReg(CC1101_IOCFG1, 0x2E);
             Serial.println("cc1101 Connection OK");
         } else {
+#ifdef CAP_CC1101_POWER_EN
+            if (legacyM5Cap) {
+                digitalWrite(CAP_CC1101_POWER_EN, LOW);
+                pinMode(CAP_CC1101_POWER_EN, INPUT);
+                pinMode(CAP_CC1101_SS_PIN, INPUT);
+                if (bruceConfigPins.rfidModule != ST25R3916_SPI_MODULE) {
+                    pinMode(CAP_NFC_SS_PIN, INPUT);
+                }
+#ifdef CAP_CC1101_SW0_PIN
+                pinMode(CAP_CC1101_SW0_PIN, INPUT);
+#endif
+            }
+#endif
             displayError("CC1101 not found");
             Serial.println("cc1101 Connection Error");
             return false;
@@ -357,6 +445,7 @@ bool initRfModule(String mode, float frequency) {
 }
 
 void deinitRfModule() {
+    resetActiveRfBandSwitchCache();
     if (bruceConfigPins.rfModule == CC1101_SPI_MODULE) {
         if (cc1101_spi_ready) {
             ELECHOUSE_cc1101.setSidle();
@@ -437,7 +526,7 @@ void setMHZ(float frequency) {
         // also: only fires through this setMHZ() wrapper. rf_jammer's direct
         // ELECHOUSE_cc1101.setMHZ() hops bypass it, so hopping across a band boundary keeps the
         // old antenna path. Route those through the wrapper if cross-band jamming is ever needed.
-        if (bruceConfigPins.CC1101_bus.cs == (gpio_num_t)CAP_CC1101_SS_PIN) {
+        if (isLegacyCapCc1101Active(CAP_CC1101_SS_PIN)) {
             static uint8_t capBand = 200; // 200 = unknown, forces a settle delay on first use
             uint8_t band = frequency < 374 ? 0 : (frequency < 650.5 ? 1 : 2); // 315 / 433 / 868-915
             pinMode(CAP_CC1101_SW0_PIN, OUTPUT);
@@ -459,6 +548,7 @@ void setMHZ(float frequency) {
         if (preciseCalibration && previousMode != 0) ELECHOUSE_cc1101.setSidle();
 
         ELECHOUSE_cc1101.setMHZ(frequency);
+        applyActiveRfBandSwitch(frequency);
 
         if (preciseCalibration) {
             cc1101ApplyPreciseCalibration(frequency, isTxProfile);
