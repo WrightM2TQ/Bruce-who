@@ -35,8 +35,15 @@ static void deassertSdCardCs() {
 
 bool pingequaHydraProbeAdvTca8418() {
     Wire1.begin(PINGEQUA_ADV_TCA8418_SDA, PINGEQUA_ADV_TCA8418_SCL);
-    Wire1.beginTransmission(PINGEQUA_ADV_TCA8418_ADDR);
-    bool found = (Wire1.endTransmission() == 0);
+    bool found = false;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        Wire1.beginTransmission(PINGEQUA_ADV_TCA8418_ADDR);
+        if (Wire1.endTransmission() == 0) {
+            found = true;
+            break;
+        }
+        if (attempt < 2) delay(10);
+    }
     Wire1.end();
     return found;
 }
@@ -104,7 +111,9 @@ void pingequaHydraOnDeselect() {
     digitalWrite(PINGEQUA_HYDRA_NRF24_CE_PIN, LOW);
     pinMode(PINGEQUA_HYDRA_NRF24_CE_PIN, INPUT);
     pinMode(PINGEQUA_HYDRA_CC1101_GDO0_PIN, INPUT);
-    pinMode(PINGEQUA_HYDRA_NRF24_CS_PIN, INPUT);
+    if (bruceConfigPins.rfidModule != ST25R3916_SPI_MODULE) {
+        pinMode(PINGEQUA_HYDRA_NRF24_CS_PIN, INPUT);
+    }
     pinMode(PINGEQUA_HYDRA_CC1101_CS_PIN, INPUT);
     pinMode(PINGEQUA_HYDRA_SW_PIN, INPUT);
 }
@@ -158,7 +167,12 @@ static bool silentProbeHydraCc1101OnCs13() {
         (gpio_num_t)PINGEQUA_HYDRA_SPI_MISO_PIN,
         (gpio_num_t)PINGEQUA_HYDRA_SPI_MOSI_PIN
     );
-    ELECHOUSE_cc1101.setBeginEndLogic(ccSpi == nullptr);
+    if (ccSpi == nullptr) {
+        // Avoid calling setSres() with a null cc_spi pointer (SmartRC driver only binds &_cc_spi in Init()).
+        pinMode(PINGEQUA_HYDRA_CC1101_CS_PIN, INPUT);
+        return false;
+    }
+    ELECHOUSE_cc1101.setBeginEndLogic(false);
     ELECHOUSE_cc1101.setSPIinstance(ccSpi);
     ELECHOUSE_cc1101.setSpiPin(
         PINGEQUA_HYDRA_SPI_SCK_PIN,
@@ -195,16 +209,22 @@ bool pingequaM5CapProbeFailRescue() {
         if (pingequaHydraIsActive()) {
             pingequaHydraOnSelect();
         } else {
-            pinMode(PINGEQUA_HYDRA_CC1101_CS_PIN, INPUT_PULLUP);
+            pinMode(PINGEQUA_HYDRA_CC1101_CS_PIN, INPUT);
             if (bruceConfigPins.rfidModule != ST25R3916_SPI_MODULE) {
-                pinMode(PINGEQUA_HYDRA_NRF24_CS_PIN, INPUT);
+                if (bruceConfigPins.NRF24_bus.cs == (gpio_num_t)PINGEQUA_HYDRA_NRF24_CS_PIN) {
+                    pinMode(PINGEQUA_HYDRA_NRF24_CS_PIN, INPUT_PULLUP);
+                } else {
+                    pinMode(PINGEQUA_HYDRA_NRF24_CS_PIN, INPUT);
+                }
             }
         }
-        initCC1101once(acquireSPIBus(
-            bruceConfigPins.CC1101_bus.sck,
-            bruceConfigPins.CC1101_bus.miso,
-            bruceConfigPins.CC1101_bus.mosi
-        ));
+        if (bruceConfigPins.rfModule == CC1101_SPI_MODULE && bruceConfigPins.CC1101_bus.cs >= 0) {
+            initCC1101once(acquireSPIBus(
+                bruceConfigPins.CC1101_bus.sck,
+                bruceConfigPins.CC1101_bus.miso,
+                bruceConfigPins.CC1101_bus.mosi
+            ));
+        }
     };
 
     if (!silentProbeHydraCc1101OnCs13()) {
@@ -237,6 +257,8 @@ bool pingequaM5CapProbeFailRescue() {
                 break;
             }
         }
+        restoreRolledBackPins();
+        return false;
     }
 
     restoreRolledBackPins();
@@ -284,7 +306,7 @@ void pingequaHydraRegisterPresets() {
     ccPreset.irTxPin = -1;
     ccPreset.defaultFreq = 0.0f;
     ccPreset.defaultScanRange = 3;
-    ccPreset.bandSwitchPolicy = BruceConfigPins::BandSwitchPolicy::HYDRA_V1_G15_GDO2;
+    ccPreset.bandSwitchPolicy = BruceConfigPins::BandSwitchPolicy::GPIO_AND_GDO2_3BAND;
     ccPreset.bandSwitchPin = PINGEQUA_HYDRA_SW_PIN;
     ccPreset.onSelect = &pingequaHydraOnSelect;
     ccPreset.onDeselect = &pingequaHydraOnDeselect;

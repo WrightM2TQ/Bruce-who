@@ -18,6 +18,8 @@ extern HardwareSerial NRFSerial; // Uses UART2 for External NRF's
 
 NRF24_MODE nrf_setMode();
 
+void nrf_prepare_bus();
+void nrf_release_bus();
 bool nrf_start(NRF24_MODE mode);
 
 void nrf_info();

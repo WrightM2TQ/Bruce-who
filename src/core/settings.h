@@ -60,6 +60,7 @@ void setEvilPasswordMode();
 
 void setEvilGatewayIp();
 
+bool applySelectedRfPreset(int presetIdx);
 void setRFModuleMenu();
 
 void setRFFreqMenu();

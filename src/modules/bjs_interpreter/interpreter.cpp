@@ -12,6 +12,7 @@ extern "C" {
 #include "display_js.h"
 #include "globals_js.h"
 #include "i2c_js.h"
+#include "nrf24_js.h"
 
 char *script = NULL;
 size_t scriptSize = 0;
@@ -142,7 +143,8 @@ void interpreterHandler(void *pvParameters) {
     scriptName = NULL;
 
     js_timers_deinit(ctx);
-    i2c_js_release(); // frees the i2c_bus pins (or restores sys_i2c clock) taken by i2c.begin()
+    i2c_js_release();   // frees the i2c_bus pins (or restores sys_i2c clock) taken by i2c.begin()
+    nrf24_js_release(); // parks shared SPI CS and releases NRF24 CE if nrf24.begin() was used
     JS_FreeContext(ctx);
     free(mem_buf);
 

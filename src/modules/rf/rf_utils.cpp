@@ -252,7 +252,7 @@ void applyActiveRfBandSwitch(float frequencyMHz) {
         return;
     }
 
-    if (preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::HYDRA_V1_G15_GDO2) {
+    if (preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::GPIO_AND_GDO2_3BAND) {
         const uint8_t band = (frequencyMHz < 360.0f) ? 0 : ((frequencyMHz <= 600.0f) ? 1 : 2);
         if (s_rfPolicyCache == preset->bandSwitchPolicy && s_rfPresetLabelCache == preset->label &&
             s_rfBandCache == band) {
@@ -266,7 +266,7 @@ void applyActiveRfBandSwitch(float frequencyMHz) {
         s_rfPresetLabelCache = preset->label;
         s_rfBandCache = band;
         delayMicroseconds(50);
-    } else if (preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::HYDRA_V2_GDO2_SINGLE) {
+    } else if (preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::GDO2_SINGLE_2BAND) {
         const uint8_t band = (frequencyMHz <= 600.0f) ? 0 : 1;
         if (s_rfPolicyCache == preset->bandSwitchPolicy && s_rfPresetLabelCache == preset->label &&
             s_rfBandCache == band) {
@@ -313,7 +313,7 @@ bool initRfModule(String mode, float frequency) {
 #ifdef CAP_CC1101_POWER_EN
         // M5Stack Cap CC1101: POWER_EN gates the whole cap, and the cap's ST25R3916
         // hangs off this same SPI bus, so park its CS high before we talk to the radio.
-        // Excluded when a preset supplies its own bandSwitchPolicy or IR overrides (e.g. Hydra RF V2).
+        // Excluded when a preset supplies its own bandSwitchPolicy or IR overrides.
         const bool legacyM5Cap = isLegacyCapCc1101Active(CAP_CC1101_SS_PIN);
         if (legacyM5Cap) {
             pinMode(CAP_NFC_SS_PIN, OUTPUT);

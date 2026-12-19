@@ -7,13 +7,9 @@
 #include "modules/NRF24/nrf_spectrum.h"
 
 static void runNrf24Action(void (*fn)()) {
-    const BruceConfigPins::SPIPinPreset *preset = bruceConfigPins.getActiveNrf24Preset();
-    if (!preset) preset = bruceConfigPins.getActiveRfPreset();
-    if (preset && preset->onNrf24Enter) preset->onNrf24Enter();
+    nrf_prepare_bus();
     fn();
-    preset = bruceConfigPins.getActiveNrf24Preset();
-    if (!preset) preset = bruceConfigPins.getActiveRfPreset();
-    if (preset && preset->onNrf24Exit) preset->onNrf24Exit();
+    nrf_release_bus();
 }
 
 void NRF24Menu::optionsMenu() {

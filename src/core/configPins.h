@@ -190,8 +190,8 @@ public:
 
     enum class BandSwitchPolicy : uint8_t {
         NONE = 0,
-        HYDRA_V1_G15_GDO2 = 1,
-        HYDRA_V2_GDO2_SINGLE = 2,
+        GPIO_AND_GDO2_3BAND = 1, // Dual-line 3-band (<360 / 360..600 / >600 MHz) via GPIO + CC1101 GDO2
+        GDO2_SINGLE_2BAND = 2,   // Single-line 2-band (<=600 / >600 MHz) via CC1101 GDO2 only
     };
 
     // An alternate wiring a board can offer for CC1101_bus/NRF24_bus (e.g. a legacy Grove module

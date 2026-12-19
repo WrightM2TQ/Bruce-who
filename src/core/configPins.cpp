@@ -103,7 +103,7 @@ void BruceConfigPins::fromJson(JsonObject obj) {
         count++;
         log_e("Fail");
     }
-    if (!root["rfPreset"].isNull()) {
+    if (root["rfPreset"].is<const char *>()) {
         rfPresetLabel = root["rfPreset"].as<String>();
     } else {
         rfPresetLabel = "";
@@ -636,16 +636,25 @@ int BruceConfigPins::findActiveNRF24PresetIndex() const {
         }
     }
     for (size_t i = 0; i < NRF24_presets.size(); i++) {
-        const SPIPins &p = NRF24_presets[i].pins;
+        const SPIPinPreset &entry = NRF24_presets[i];
+        const SPIPins &p = entry.pins;
         if (!spiBusMatchesPreset(NRF24_bus, p)) continue;
+        if (entry.hasCompanionPins) {
+            if (rfModule != CC1101_SPI_MODULE || !spiBusMatchesPreset(CC1101_bus, entry.companionPins)) {
+                continue;
+            }
+            if (entry.companionPins.cs == brucePinsSetupDefaults.CC1101_bus.cs &&
+                entry.companionPins.sck == brucePinsSetupDefaults.CC1101_bus.sck &&
+                entry.companionPins.mosi == brucePinsSetupDefaults.CC1101_bus.mosi) {
+                continue;
+            }
+            return (int)i;
+        }
         if (p.cs != brucePinsSetupDefaults.NRF24_bus.cs ||
             p.sck != brucePinsSetupDefaults.NRF24_bus.sck ||
             p.mosi != brucePinsSetupDefaults.NRF24_bus.mosi) {
             return (int)i;
         }
-    }
-    for (size_t i = 0; i < NRF24_presets.size(); i++) {
-        if (spiBusMatchesPreset(NRF24_bus, NRF24_presets[i].pins)) return (int)i;
     }
     return -1;
 }
@@ -708,9 +717,11 @@ void BruceConfigPins::applySpiPreset(const SPIPinPreset &preset, bool fromNrf24M
         if (preset.defaultScanRange >= 0 && preset.defaultScanRange <= 3) {
             rfScanRange = preset.defaultScanRange;
         }
+        rfPresetLabel = preset.label ? String(preset.label) : String("");
+    } else {
+        rfPresetLabel = "";
     }
 
-    rfPresetLabel = preset.label ? String(preset.label) : String("");
     if (preset.onSelect) preset.onSelect();
     validateConfig();
     if (persist) saveFile();

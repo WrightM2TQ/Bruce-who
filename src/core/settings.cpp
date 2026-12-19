@@ -721,6 +721,30 @@ void setEvilGatewayIp() {
 **  Function: setRFModuleMenu
 **  Handles Menu to set the RF module in use
 **********************************************************************/
+bool applySelectedRfPreset(int presetIdx) {
+    if (presetIdx < 0 || (size_t)presetIdx >= bruceConfigPins.CC1101_presets.size()) return false;
+    const BruceConfigPins prevConfig = bruceConfigPins;
+    const BruceConfigPins::SPIPinPreset preset = bruceConfigPins.CC1101_presets[presetIdx];
+    bruceConfigPins.applySpiPreset(preset, false, false);
+    if (initRfModule()) {
+        bruceConfigPins.saveFile();
+        deinitRfModule();
+        return true;
+    }
+    // Probe failed: clean up probed preset pins and roll back in-memory config so failed
+    // presets never pollute NRF24_bus / CC1101_bus / rfFreq / rfScanRange in /brucePins.conf.
+    if (preset.onDeselect) preset.onDeselect();
+    bruceConfigPins = prevConfig;
+    if (const auto *restored = bruceConfigPins.getActiveRfPreset(); restored && restored->onSelect) {
+        restored->onSelect();
+    }
+    if (preset.onProbeFail && preset.onProbeFail()) return true;
+    displayError("CC1101 not found", true);
+    if (preset.wiringQrUrl && preset.wiringQrUrl[0] != '\0') qrcode_display(preset.wiringQrUrl);
+    if (prevConfig.rfModule == CC1101_SPI_MODULE) { return true; }
+    return false;
+}
+
 void setRFModuleMenu() {
     int result = -1;
     int idx = 0;
@@ -746,27 +770,7 @@ void setRFModuleMenu() {
 
     if (result == CC1101_SPI_MODULE) {
         if (presetIdx >= 0) {
-            const BruceConfigPins prevConfig = bruceConfigPins;
-            const BruceConfigPins::SPIPinPreset &preset = bruceConfigPins.CC1101_presets[presetIdx];
-            bruceConfigPins.applySpiPreset(preset, false, false);
-            if (initRfModule()) {
-                bruceConfigPins.saveFile();
-                deinitRfModule();
-                return;
-            }
-            // Probe failed: clean up probed preset pins and roll back in-memory config so failed
-            // presets never pollute NRF24_bus / CC1101_bus / rfFreq / rfScanRange in /brucePins.conf.
-            if (preset.onDeselect) preset.onDeselect();
-            bruceConfigPins = prevConfig;
-            if (const auto *restored = bruceConfigPins.getActiveRfPreset(); restored && restored->onSelect) {
-                restored->onSelect();
-            }
-            if (preset.onProbeFail && preset.onProbeFail()) return;
-            displayError("CC1101 not found", true);
-            if (preset.wiringQrUrl) qrcode_display(preset.wiringQrUrl);
-            if (prevConfig.rfModule == CC1101_SPI_MODULE && prevConfig.getActiveRfPreset() != nullptr) {
-                return;
-            }
+            if (applySelectedRfPreset(presetIdx)) return;
         } else {
             bruceConfigPins.deselectActiveRfPreset(false);
             if (initRfModule()) {
@@ -776,8 +780,6 @@ void setRFModuleMenu() {
             }
             displayError("CC1101 not found", true);
         }
-    } else {
-        bruceConfigPins.deselectActiveRfPreset(false);
     }
     // fallback to "M5 RF433T/R" on explicit selection or unconfigured probe errors
     bruceConfigPins.deselectActiveRfPreset(false);

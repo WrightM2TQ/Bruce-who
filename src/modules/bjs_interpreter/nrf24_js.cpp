@@ -3,6 +3,16 @@
 #include "helpers_js.h"
 #include "modules/NRF24/nrf_common.h"
 
+static bool s_nrf24JsActive = false;
+
+extern "C" void nrf24_js_release() {
+    if (!s_nrf24JsActive) return;
+    s_nrf24JsActive = false;
+    NRFradio.stopListening();
+    NRFradio.powerDown();
+    nrf_release_bus();
+}
+
 JSValue native_nrf24Begin(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     // usage: nrf24.begin(channel)
     // Initialize the NRF24 module via SPI
@@ -10,6 +20,7 @@ JSValue native_nrf24Begin(JSContext *ctx, JSValue *this_val, int argc, JSValue *
     if (!ok) {
         return JS_NewBool(false);
     }
+    s_nrf24JsActive = true;
 
     int channel = 76; // default
     if (argc > 0 && JS_IsNumber(ctx, argv[0])) {
