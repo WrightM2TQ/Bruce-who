@@ -1,5 +1,6 @@
 #include "rf_utils.h"
 #include "core/bus_HAL.h"
+#include "core/mykeyboard.h"
 #include "core/sd_functions.h"
 #include "core/settings.h"
 
@@ -266,6 +267,20 @@ void applyActiveRfBandSwitch(float frequencyMHz) {
         s_rfPresetLabelCache = preset->label;
         s_rfBandCache = band;
         delayMicroseconds(50);
+    } else if (preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::GPIO_AND_GDO2_3BAND_INV_LOW) {
+        const uint8_t band = (frequencyMHz < 374.0f) ? 0 : ((frequencyMHz < 650.5f) ? 1 : 2);
+        if (s_rfPolicyCache == preset->bandSwitchPolicy && s_rfPresetLabelCache == preset->label &&
+            s_rfBandCache == band) {
+            return;
+        }
+        const int swPin = (preset->bandSwitchPin >= 0) ? preset->bandSwitchPin : 13;
+        pinMode(swPin, OUTPUT);
+        digitalWrite(swPin, (band == 0) ? LOW : HIGH);
+        ELECHOUSE_cc1101.SpiWriteReg(CC1101_IOCFG2, (band == 1) ? 0x2F : 0x6F);
+        s_rfPolicyCache = preset->bandSwitchPolicy;
+        s_rfPresetLabelCache = preset->label;
+        s_rfBandCache = band;
+        delayMicroseconds(50);
     }
 }
 
@@ -288,7 +303,8 @@ bool isLegacyCapCc1101Active(int capSsPin) {
     if (bruceConfigPins.CC1101_bus.cs != (gpio_num_t)capSsPin) return false;
     const BruceConfigPins::SPIPinPreset *preset = bruceConfigPins.getActiveRfPreset();
     if (!preset) return true;
-    return preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::NONE;
+    return preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::NONE ||
+           preset->bandSwitchPolicy == BruceConfigPins::BandSwitchPolicy::GPIO_AND_GDO2_3BAND_INV_LOW;
 }
 
 bool initRfModule(String mode, float frequency) {
@@ -304,8 +320,9 @@ bool initRfModule(String mode, float frequency) {
         // Excluded when a preset supplies its own bandSwitchPolicy or IR overrides.
         const bool legacyM5Cap = isLegacyCapCc1101Active(CAP_CC1101_SS_PIN);
         if (legacyM5Cap) {
-            pinMode(CAP_NFC_SS_PIN, OUTPUT);
-            digitalWrite(CAP_NFC_SS_PIN, HIGH);
+            // Use weak INPUT_PULLUP on CAP_NFC_SS_PIN instead of push-pull OUTPUT HIGH so a misclick
+            // while an SX1262 Cap (BUSY=G6 LOW) or UART Cap is attached never causes GPIO contention.
+            pinMode(CAP_NFC_SS_PIN, INPUT_PULLUP);
             pinMode(CAP_CC1101_POWER_EN, OUTPUT);
             digitalWrite(CAP_CC1101_POWER_EN, HIGH);
             vTaskDelay(10 / portTICK_PERIOD_MS); // cap DC-DC needs a moment
@@ -334,9 +351,7 @@ bool initRfModule(String mode, float frequency) {
                 digitalWrite(CAP_CC1101_POWER_EN, LOW);
                 pinMode(CAP_CC1101_POWER_EN, INPUT);
                 pinMode(CAP_CC1101_SS_PIN, INPUT);
-                if (bruceConfigPins.rfidModule != ST25R3916_SPI_MODULE) {
-                    pinMode(CAP_NFC_SS_PIN, INPUT);
-                }
+                pinMode(CAP_NFC_SS_PIN, INPUT);
 #ifdef CAP_CC1101_SW0_PIN
                 pinMode(CAP_CC1101_SW0_PIN, INPUT);
 #endif
@@ -514,7 +529,10 @@ void setMHZ(float frequency) {
         // also: only fires through this setMHZ() wrapper. rf_jammer's direct
         // ELECHOUSE_cc1101.setMHZ() hops bypass it, so hopping across a band boundary keeps the
         // old antenna path. Route those through the wrapper if cross-band jamming is ever needed.
-        if (isLegacyCapCc1101Active(CAP_CC1101_SS_PIN)) {
+        if (isLegacyCapCc1101Active(CAP_CC1101_SS_PIN) &&
+            (!bruceConfigPins.getActiveRfPreset() ||
+             bruceConfigPins.getActiveRfPreset()->bandSwitchPolicy ==
+                 BruceConfigPins::BandSwitchPolicy::NONE)) {
             static uint8_t capBand = 200; // 200 = unknown, forces a settle delay on first use
             uint8_t band = frequency < 374 ? 0 : (frequency < 650.5 ? 1 : 2); // 315 / 433 / 868-915
             pinMode(CAP_CC1101_SW0_PIN, OUTPUT);
@@ -649,37 +667,52 @@ rmt_channel_handle_t setup_rf_rx(bool radioReady) {
     return rx_channel;
 }
 
-static bool pickQuickSubGhzFrequency(float currentFreq, float &outFreq) {
+static float stepSubGhzFrequencyValid(float base, float delta) {
+    float next = base + delta;
+    if (next < 280.0f) return 280.0f;
+    if (next > 928.0f) return 928.0f;
+    if (next > 350.0f && next < 387.0f) {
+        next = (delta >= 0.0f) ? 387.0f : 350.0f;
+    } else if (next > 468.0f && next < 779.0f) {
+        next = (delta >= 0.0f) ? 779.0f : 468.0f;
+    }
+    return roundf(next * 100.0f) / 100.0f;
+}
+
+bool pickQuickSubGhzFrequency(float currentFreq, float &outFreq) {
     int action = 0;
-    float chosenFreq = currentFreq;
+    float chosenFreq = BruceConfigPins::isValidSubGhzFreq(currentFreq) ? currentFreq : 433.92f;
     int idx = 4;
-    if (fabsf(currentFreq - 315.00f) < 0.05f) idx = 0;
-    else if (fabsf(currentFreq - 433.92f) < 0.05f) idx = 1;
-    else if (fabsf(currentFreq - 868.35f) < 0.05f) idx = 2;
-    else if (fabsf(currentFreq - 915.00f) < 0.05f) idx = 3;
+    if (fabsf(chosenFreq - 315.00f) < 0.05f) idx = 0;
+    else if (fabsf(chosenFreq - 433.92f) < 0.05f) idx = 1;
+    else if (fabsf(chosenFreq - 868.35f) < 0.05f) idx = 2;
+    else if (fabsf(chosenFreq - 915.00f) < 0.05f) idx = 3;
 
     options = {
         {"315.00 MHz",
          [&]() {
              chosenFreq = 315.00f;
              action = 1;
-         }                            },
+         }                                 },
         {"433.92 MHz",
          [&]() {
              chosenFreq = 433.92f;
              action = 1;
-         }                            },
+         }                                 },
         {"868.35 MHz",
          [&]() {
              chosenFreq = 868.35f;
              action = 1;
-         }                            },
+         }                                 },
         {"915.00 MHz",
          [&]() {
              chosenFreq = 915.00f;
              action = 1;
-         }                            },
-        {"More Presets...", [&]() { action = 2; }},
+         }                                 },
+        {"More Presets...",   [&]() { action = 2; }},
+        {"Custom Input...",   [&]() { action = 3; }},
+        {"Fine Step (+/-)...", [&]() { action = 4; }},
+        {"Back",              [&]() { action = 0; }},
     };
     loopOptions(options, idx);
     options.clear();
@@ -698,7 +731,7 @@ static bool pickQuickSubGhzFrequency(float currentFreq, float &outFreq) {
         bool picked = false;
         for (int i = 0; i < kFreqCount; i++) {
             snprintf(labels[i], sizeof(labels[i]), "%.2f MHz", subghz_frequency_list[i]);
-            const float diff = fabsf(subghz_frequency_list[i] - currentFreq);
+            const float diff = fabsf(subghz_frequency_list[i] - chosenFreq);
             if (diff < minDiff) {
                 minDiff = diff;
                 ind = i;
@@ -715,6 +748,80 @@ static bool pickQuickSubGhzFrequency(float currentFreq, float &outFreq) {
             return true;
         }
     }
+
+    if (action == 3) {
+        String freqStr = num_keyboard(String(chosenFreq, 2), 10, "Frequency (MHz):");
+        if (freqStr == "\x1B" || freqStr.length() == 0) return false;
+        float result = freqStr.toFloat();
+        if (BruceConfigPins::isValidSubGhzFreq(result)) {
+            outFreq = result;
+            return true;
+        }
+        displayError("Invalid frequency");
+        delay(600);
+        return false;
+    }
+
+    if (action == 4) {
+        float working = chosenFreq;
+        int tuneIdx = 0;
+        bool tuning = true;
+        bool applied = false;
+        while (tuning) {
+            tuning = false;
+            char applyLabel[28];
+            char titleLabel[28];
+            snprintf(applyLabel, sizeof(applyLabel), "Apply [%.2f MHz]", working);
+            snprintf(titleLabel, sizeof(titleLabel), "Tune: %.2f MHz", working);
+            options = {
+                {"+0.05 MHz",
+                 [&]() {
+                     working = stepSubGhzFrequencyValid(working, 0.05f);
+                     tuneIdx = 0;
+                     tuning = true;
+                 }                                    },
+                {"-0.05 MHz",
+                 [&]() {
+                     working = stepSubGhzFrequencyValid(working, -0.05f);
+                     tuneIdx = 1;
+                     tuning = true;
+                 }                                    },
+                {"+0.10 MHz",
+                 [&]() {
+                     working = stepSubGhzFrequencyValid(working, 0.10f);
+                     tuneIdx = 2;
+                     tuning = true;
+                 }                                    },
+                {"-0.10 MHz",
+                 [&]() {
+                     working = stepSubGhzFrequencyValid(working, -0.10f);
+                     tuneIdx = 3;
+                     tuning = true;
+                 }                                    },
+                {"+1.00 MHz",
+                 [&]() {
+                     working = stepSubGhzFrequencyValid(working, 1.00f);
+                     tuneIdx = 4;
+                     tuning = true;
+                 }                                    },
+                {"-1.00 MHz",
+                 [&]() {
+                     working = stepSubGhzFrequencyValid(working, -1.00f);
+                     tuneIdx = 5;
+                     tuning = true;
+                 }                                    },
+                {applyLabel, [&]() { applied = true; }},
+                {"Cancel",   [&]() {}                 },
+            };
+            int picked = loopOptions(options, MENU_TYPE_SUBMENU, titleLabel, tuneIdx);
+            options.clear();
+            if (picked < 0) break;
+        }
+        if (applied) {
+            outFreq = working;
+            return true;
+        }
+    }
     return false;
 }
 
@@ -723,8 +830,7 @@ bool setMHZMenu() {
     if (check(SelPress)) {
         float chosenFreq = bruceConfigPins.rfFreq;
         if (pickQuickSubGhzFrequency(bruceConfigPins.rfFreq, chosenFreq)) {
-            bruceConfigPins.rfFreq = chosenFreq;
-            bruceConfigPins.rfScanRange = BruceConfigPins::scanRangeForFrequency(chosenFreq);
+            bruceConfigPins.setRfFreq(chosenFreq);
             setMHZ(bruceConfigPins.rfFreq);
         }
         return true;
@@ -752,7 +858,6 @@ void rf_range_selection(float currentFrequency) {
     if (option == 1) { // Fixed Frequency Selector
         float chosenFreq = freq;
         if (pickQuickSubGhzFrequency(freq, chosenFreq)) {
-            bruceConfigPins.rfScanRange = BruceConfigPins::scanRangeForFrequency(chosenFreq);
             bruceConfigPins.setRfFreq(chosenFreq, 1);
         }
     }

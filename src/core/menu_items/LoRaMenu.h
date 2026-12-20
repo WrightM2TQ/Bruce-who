@@ -6,6 +6,9 @@
 void lorachat();
 void changeusername();
 void chfreq();
+void selectLoraRadioMenu();
+float getConfiguredLoraFreqMHz();
+const char *getConfiguredLoraRadioName();
 
 class LoRaMenu : public MenuItemInterface {
 public:

@@ -234,13 +234,6 @@ void _post_setup_gpio() {
     applyBoardDefault(bruceConfigPins.NRF24_bus.cs, brucePinsSetupDefaults.NRF24_bus.cs, (gpio_num_t)6);
     applyBoardDefault(bruceConfigPins.NRF24_bus.io0, brucePinsSetupDefaults.NRF24_bus.io0, (gpio_num_t)4);
 
-#if !defined(LITE_VERSION)
-    if (bruceConfigPins.LoRa_bus.cs >= 0 &&
-        bruceConfigPins.LoRa_bus.cs != (gpio_num_t)PINGEQUA_HYDRA_CC1101_GDO0_PIN) {
-        pinMode(bruceConfigPins.LoRa_bus.cs, OUTPUT);
-        digitalWrite(bruceConfigPins.LoRa_bus.cs, HIGH);
-    }
-#endif
     pingequaHydraPostSetup();
 
     tca.matrix(7, 8);

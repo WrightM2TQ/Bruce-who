@@ -190,7 +190,8 @@ public:
 
     enum class BandSwitchPolicy : uint8_t {
         NONE = 0,
-        GPIO_AND_GDO2_3BAND = 1, // Dual-line 3-band (<360 / 360..600 / >600 MHz) via GPIO + CC1101 GDO2
+        GPIO_AND_GDO2_3BAND = 1,         // Dual-line 3-band (<360 / 360..600 / >600 MHz) via GPIO + CC1101 GDO2
+        GPIO_AND_GDO2_3BAND_INV_LOW = 2, // Dual-line 3-band (<374 / 374..650.5 / >650.5 MHz) with GDO2 high on low/high bands
     };
 
     // An alternate wiring a board can offer for CC1101_bus/NRF24_bus (e.g. a legacy Grove module
@@ -345,12 +346,21 @@ public:
     void setRfScanRange(int value, int fxdFreq = 0);
     void validateRfScanRangeValue();
     static int scanRangeForFrequency(float mhz);
+    static bool isValidSubGhzFreq(float mhz);
+    void syncPresetVariantForFrequency(float mhz);
+    String formatActiveRfBadge(float mhz) const;
+    bool hasCustomNonPresetRfWiring() const;
     int findActiveCC1101PresetIndex() const;
     int findActiveNRF24PresetIndex() const;
     const SPIPinPreset *getActiveRfPreset() const;
     const SPIPinPreset *getActiveNrf24Preset() const;
     void deselectActiveRfPreset(bool persist = false);
-    void applySpiPreset(const SPIPinPreset &preset, bool fromNrf24Menu = false, bool persist = true);
+    void applySpiPreset(
+        const SPIPinPreset &preset,
+        bool fromNrf24Menu = false,
+        bool persist = true,
+        bool keepValidFreq = false
+    );
 
     // iButton
     void setiButtonPin(int value);

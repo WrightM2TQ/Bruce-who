@@ -6,15 +6,11 @@ static int brute_protocol_idx = 1; // Default: Nice
 static int brute_repeats = 1;
 
 static void rf_brute_frequency() {
-    options = {};
-    int ind = 0;
-    int arraySize = sizeof(subghz_frequency_list) / sizeof(subghz_frequency_list[0]);
-    for (int i = 0; i < arraySize; i++) {
-        String tmp = String(subghz_frequency_list[i], 2) + "MHz";
-        options.push_back({tmp.c_str(), [=]() { brute_frequency = subghz_frequency_list[i]; }});
-        if (int(brute_frequency * 100) == int(subghz_frequency_list[i] * 100)) ind = i;
+    float chosen = brute_frequency;
+    if (pickQuickSubGhzFrequency(brute_frequency, chosen)) {
+        brute_frequency = chosen;
+        bruceConfigPins.setRfFreq(chosen);
     }
-    loopOptions(options, ind);
 }
 
 static void rf_brute_protocol() {
@@ -99,6 +95,9 @@ static bool rf_brute_start() {
 }
 
 void rf_bruteforce() {
+    if (BruceConfigPins::isValidSubGhzFreq(bruceConfigPins.rfFreq)) {
+        brute_frequency = bruceConfigPins.rfFreq;
+    }
     while (true) {
         const BruteProtocol &proto = brute_protocols[brute_protocol_idx];
         int option = 0;

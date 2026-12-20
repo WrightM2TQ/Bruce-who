@@ -18,39 +18,50 @@ void RFMenu::optionsMenu() {
     int selectedIdx = 0;
     while (stayInRfMenu) {
         stayInRfMenu = false;
-        options = {
-            {"Scan/copy",       [=]() { RFScan(); }       },
+        char freqOptLabel[28];
+        snprintf(freqOptLabel, sizeof(freqOptLabel), "Freq: %.2f MHz", bruceConfigPins.rfFreq);
+        options.clear();
+        if (bruceConfigPins.rfModule == CC1101_SPI_MODULE) {
+            options.push_back(
+                {freqOptLabel,
+                 [&stayInRfMenu]() {
+                     stayInRfMenu = true;
+                     setRFFreqMenu();
+                 }}
+            );
+        }
+        options.push_back({"Scan/copy", [=]() { RFScan(); }});
 #if !defined(LITE_VERSION)
-            {"ProtoPirate",     rf_protopirate            },
-            {"Record RAW",      rf_raw_record             }, // Pablo-Ortiz-Lopez
-            {"Custom SubGhz",   sendCustomRF              },
+        options.push_back({"ProtoPirate", rf_protopirate});
+        options.push_back({"Record RAW", rf_raw_record}); // Pablo-Ortiz-Lopez
+        options.push_back({"Custom SubGhz", sendCustomRF});
 #endif
-            {"Spectrum",        rf_spectrum               },
+        options.push_back({"Spectrum", rf_spectrum});
 #if !defined(LITE_VERSION)
-            {"RSSI Spectrum",   rf_CC1101_rssi            }, // @Pirata
-            {"SquareWave Spec", rf_SquareWave             }, // @Pirata
-            {"Spectogram",      rf_waterfall              }, // dev_eclipse
+        options.push_back({"RSSI Spectrum", rf_CC1101_rssi});   // @Pirata
+        options.push_back({"SquareWave Spec", rf_SquareWave}); // @Pirata
+        options.push_back({"Spectogram", rf_waterfall});       // dev_eclipse
 #if defined(RF_LISTEN_H)
-            {"Listen",          rf_listen                 }, // dev_eclipse
+        options.push_back({"Listen", rf_listen}); // dev_eclipse
 #endif
-            {"Bruteforce",      rf_bruteforce             }, // dev_eclipse
-            {"Jammer",          [=]() { RFJammer(true); } },
+        options.push_back({"Bruteforce", rf_bruteforce}); // dev_eclipse
+        options.push_back({"Jammer", [=]() { RFJammer(true); }});
 #endif
+        options.push_back(
             {"Config",
              [this, &stayInRfMenu]() {
                  stayInRfMenu = true;
                  configMenu();
-             }                                            },
-        };
+             }}
+        );
         addOptionToMainMenu();
 
         delay(200);
         String txt = "Radio Frequency";
         if (bruceConfigPins.rfModule == CC1101_SPI_MODULE) {
-            const BruceConfigPins::SPIPinPreset *activePreset = bruceConfigPins.getActiveRfPreset();
-            if (activePreset && (activePreset->shortLabel || activePreset->label)) {
-                const char *badge = activePreset->shortLabel ? activePreset->shortLabel : activePreset->label;
-                txt = String(badge) + " (" + String(bruceConfigPins.rfFreq, 2) + ")";
+            String badge = bruceConfigPins.formatActiveRfBadge(bruceConfigPins.rfFreq);
+            if (badge.length() > 0) {
+                txt = badge + " (" + String(bruceConfigPins.rfFreq, 2) + ")";
             } else {
                 txt += " (CC1101 " + String(bruceConfigPins.rfFreq, 2) + ")";
             }
@@ -59,6 +70,7 @@ void RFMenu::optionsMenu() {
         }
 
         selectedIdx = loopOptions(options, MENU_TYPE_SUBMENU, txt.c_str(), selectedIdx);
+        options.clear();
         if (selectedIdx < 0 || returnToMenu) break;
     }
 }

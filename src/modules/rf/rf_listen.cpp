@@ -35,35 +35,16 @@ static void rf_listen_beep(unsigned int hz, unsigned long ms) {
 }
 
 void rf_listen() {
-    float freq = 433.92;
-    float last_freq = -1;
-    bool redraw = false;
-    while (!check(SelPress) && !check(EscPress)) {
-        if (check(PrevPress)) { freq -= 0.1f; }
-        if (check(NextPress)) { freq += 0.1f; }
-
-        freq = constrain(freq, 300.0f, 928.0f);
-        if (freq != last_freq) {
-            redraw = true;
-            last_freq = freq;
-        } else {
-            redraw = false;
-        }
-
-        if (redraw) {
-            String text = String("Frequency: ") + String(freq, 2) + String("MHz");
-            displayRedStripe(text, getComplementaryColor2(bruceConfig.priColor), bruceConfig.priColor);
-        }
-
-        if (check(EscPress)) break;
-        if (check(SelPress)) break;
-        vTaskDelay(pdMS_TO_TICKS(1));
-    }
-
     if (bruceConfigPins.rfModule != CC1101_SPI_MODULE) {
         displayError("Listener needs a CC1101!", true);
         return;
     }
+    float freq = BruceConfigPins::isValidSubGhzFreq(bruceConfigPins.rfFreq) ? bruceConfigPins.rfFreq : 433.92f;
+    if (!pickQuickSubGhzFrequency(freq, freq)) {
+        return;
+    }
+    bruceConfigPins.setRfFreq(freq);
+
     if (!initRfModule("rx", freq)) {
         displayError("CC1101 not found!", true);
         return;

@@ -800,91 +800,9 @@ void setRFModuleMenu() {
 **  Handles Menu to set the default frequency for the RF module
 **********************************************************************/
 void setRFFreqMenu() {
-    int action = 0;
     float chosenFreq = bruceConfigPins.rfFreq;
-    int idx = 4;
-    if (fabsf(chosenFreq - 315.00f) < 0.05f) idx = 0;
-    else if (fabsf(chosenFreq - 433.92f) < 0.05f) idx = 1;
-    else if (fabsf(chosenFreq - 868.35f) < 0.05f) idx = 2;
-    else if (fabsf(chosenFreq - 915.00f) < 0.05f) idx = 3;
-
-    options = {
-        {"315.00 MHz",
-         [&]() {
-             chosenFreq = 315.00f;
-             action = 1;
-         }                            },
-        {"433.92 MHz",
-         [&]() {
-             chosenFreq = 433.92f;
-             action = 1;
-         }                            },
-        {"868.35 MHz",
-         [&]() {
-             chosenFreq = 868.35f;
-             action = 1;
-         }                            },
-        {"915.00 MHz",
-         [&]() {
-             chosenFreq = 915.00f;
-             action = 1;
-         }                            },
-        {"More Presets...", [&]() { action = 2; }},
-        {"Custom Input...", [&]() { action = 3; }},
-        {"Back",            [&]() { action = 0; }},
-    };
-    loopOptions(options, idx);
-    options.clear();
-
-    if (action == 1) {
-        bruceConfigPins.rfScanRange = BruceConfigPins::scanRangeForFrequency(chosenFreq);
+    if (pickQuickSubGhzFrequency(bruceConfigPins.rfFreq, chosenFreq)) {
         bruceConfigPins.setRfFreq(chosenFreq);
-        return;
-    }
-
-    if (action == 2) {
-        constexpr int kFreqCount =
-            (int)(sizeof(subghz_frequency_list) / sizeof(subghz_frequency_list[0]));
-        char labels[kFreqCount][16];
-        int presetInd = 0;
-        float minDiff = 9999.0f;
-        bool picked = false;
-        for (int i = 0; i < kFreqCount; i++) {
-            snprintf(labels[i], sizeof(labels[i]), "%.2f MHz", subghz_frequency_list[i]);
-            float diff = fabsf(subghz_frequency_list[i] - bruceConfigPins.rfFreq);
-            if (diff < minDiff) {
-                minDiff = diff;
-                presetInd = i;
-            }
-            options.push_back({labels[i], [&, i]() {
-                                   chosenFreq = subghz_frequency_list[i];
-                                   picked = true;
-                               }});
-        }
-        loopOptions(options, presetInd);
-        options.clear();
-        if (picked) {
-            bruceConfigPins.rfScanRange = BruceConfigPins::scanRangeForFrequency(chosenFreq);
-            bruceConfigPins.setRfFreq(chosenFreq);
-        }
-        return;
-    }
-
-    if (action == 3) {
-        String freq_str = num_keyboard(String(bruceConfigPins.rfFreq, 2), 10, "Default frequency:");
-        if (freq_str == "\x1B") return;
-        if (freq_str.length() > 1) {
-            float result = freq_str.toFloat(); // returns 0 if not valid
-            if (result >= 280.0f && result <= 928.0f) {
-                bruceConfigPins.rfScanRange = BruceConfigPins::scanRangeForFrequency(result);
-                bruceConfigPins.setRfFreq(result);
-                return;
-            }
-        }
-        displayError("Invalid frequency");
-        bruceConfigPins.rfScanRange = BruceConfigPins::scanRangeForFrequency(433.92f);
-        bruceConfigPins.setRfFreq(433.92f); // reset to default
-        delay(1000);
     }
 }
 

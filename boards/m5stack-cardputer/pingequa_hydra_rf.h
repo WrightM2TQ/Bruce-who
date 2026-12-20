@@ -14,21 +14,43 @@
 #define PINGEQUA_HYDRA_NRF24_CS_PIN 6
 #define PINGEQUA_HYDRA_NRF24_CE_PIN 4
 
-// Official M5 Cap POWER_EN pin (kept INPUT / released to avoid contention; Hydra RF has no IR RX on G3)
+// Official M5 Cap pins on Cardputer-Adv Cap-Bus (Hydra RF has no IR RX on G3)
 #define PINGEQUA_M5CAP_POWER_EN_PIN 3
+#define PINGEQUA_M5CAP_CC1101_CS_PIN 5
+#define PINGEQUA_M5CAP_CC1101_GDO0_PIN 15
+#define PINGEQUA_M5CAP_CC1101_SW0_PIN 13
+#define PINGEQUA_M5CAP_NFC_CS_PIN 6
+#define PINGEQUA_M5CAP_NFC_IRQ_PIN 4
+
+#define PINGEQUA_M5CAP_LORA_CS_PIN 5
+#define PINGEQUA_M5CAP_LORA_RST_PIN 3
+#define PINGEQUA_M5CAP_LORA_IRQ_PIN 4
+#define PINGEQUA_M5CAP_LORA_BUSY_PIN 6
 
 #define PINGEQUA_HYDRA_WIKI_URL "https://wiki.pingequa.com/hydra-rf"
+#define PINGEQUA_M5CAP_CC1101_DOCS_URL "https://docs.m5stack.com/en/cap/Cap_CC1101"
+
+enum class PingequaAdvCapDetectResult : uint8_t {
+    NONE = 0,
+    SKIPPED_CUSTOM_DIY = 1,
+    HYDRA_RF = 2,
+    M5_CAP_LORA_1262 = 3,
+    M5_CAP_CC1101 = 4,
+};
 
 bool pingequaHydraProbeAdvTca8418();
 void pingequaHydraPreStorageSetup();
 void pingequaHydraRegisterPresets();
 void pingequaHydraPostSetup();
 bool pingequaHydraIsActive();
+PingequaAdvCapDetectResult pingequaAdvAutoDetectCaps();
+PingequaAdvCapDetectResult pingequaAdvGetLastDetectedCap();
 
 void pingequaHydraOnSelect();
 void pingequaHydraOnDeselect();
 void pingequaHydraOnNrf24Enter();
 void pingequaHydraOnNrf24Exit();
 
+void pingequaM5CapOnSelect();
 void pingequaM5CapOnDeselect();
 bool pingequaM5CapProbeFailRescue();

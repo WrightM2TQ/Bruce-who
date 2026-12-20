@@ -199,9 +199,10 @@ float rf_freq_scan() {
             }
             ++idx;
         } else {
-
-            frequency = 433.92;
-            bruceConfigPins.setRfFreq(433.92, 1);
+            const float fallbackFreq =
+                BruceConfigPins::isValidSubGhzFreq(bruceConfigPins.rfFreq) ? bruceConfigPins.rfFreq : 433.92f;
+            frequency = fallbackFreq;
+            bruceConfigPins.setRfFreq(fallbackFreq, 1);
         }
     }
     return frequency;
@@ -224,9 +225,11 @@ void rf_raw_record_create(RawRecording &recorded, bool &returnToMenu) {
     rf_raw_record_draw(status);
 
     // Initialize RF module and update display
-    initRfModule(
-        "rx", 433.92
-    ); // Frequency scan doesnt work when initializing the module with a different frequency
+    const float initFreq =
+        (bruceConfigPins.rfFxdFreq && BruceConfigPins::isValidSubGhzFreq(bruceConfigPins.rfFreq))
+            ? bruceConfigPins.rfFreq
+            : 433.92f;
+    initRfModule("rx", initFreq);
     Serial.println("RF Module Initialized");
 
     // Set frequency if fixed frequency mode is enabled

@@ -7,5 +7,10 @@
 #include "HWCDC.h"
 void lorachat();
 void loraconf();
+void changeusername();
+void chfreq();
+void selectLoraRadioMenu();
+float getConfiguredLoraFreqMHz();
+const char *getConfiguredLoraRadioName();
 #endif
 #endif

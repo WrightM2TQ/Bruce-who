@@ -54,6 +54,9 @@ LoRaRadioVariant loraRadioVariant = LoRaRadioVariant::SX1276;
 #endif
 
 bool __attribute__((weak)) prepareBoardLoRaRadio() { return true; }
+const char *__attribute__((weak)) boardDefaultLoraRadio() { return nullptr; }
+const char *__attribute__((weak)) boardDefaultLoraFrequency() { return nullptr; }
+static bool s_userOverrodeLoraRadio = false;
 
 int getLoraIrqPin() {
 #ifdef LORA_IRQ
@@ -313,9 +316,83 @@ void downpress() {
     }
 }
 
+static void ensureLoraSettingsLoaded(JsonDocument &doc) {
+    const char *probedRadio = boardDefaultLoraRadio();
+    const char *probedFreq = boardDefaultLoraFrequency();
+    if (!LittleFS.exists("/lora_settings.json")) {
+        File file = LittleFS.open("/lora_settings.json", "w");
+        doc["LoRa_Frequency"] = probedFreq ? probedFreq : DEFAULT_LORA_FREQUENCY;
+        doc["LoRa_Name"] = "BruceTest";
+        doc["LoRa_Radio"] = probedRadio ? probedRadio : DEFAULT_LORA_RADIO;
+        if (file) {
+            serializeJson(doc, file);
+            file.close();
+        }
+        return;
+    }
+
+    File file = LittleFS.open("/lora_settings.json", "r");
+    if (file) {
+        deserializeJson(doc, file);
+        file.close();
+    }
+    bool dirty = false;
+    if (!doc["LoRa_Name"].is<const char *>()) {
+        doc["LoRa_Name"] = "BruceTest";
+        dirty = true;
+    }
+    if (!doc["LoRa_Frequency"].is<const char *>()) {
+        doc["LoRa_Frequency"] = probedFreq ? probedFreq : DEFAULT_LORA_FREQUENCY;
+        dirty = true;
+    } else if (probedFreq && String(doc["LoRa_Frequency"].as<const char *>()) == "434500000.00" &&
+               !s_userOverrodeLoraRadio &&
+               (!doc["LoRa_Radio"].is<const char *>() ||
+                !String(doc["LoRa_Radio"].as<const char *>()).equalsIgnoreCase(probedRadio ? probedRadio : ""))) {
+        doc["LoRa_Frequency"] = probedFreq;
+        dirty = true;
+    }
+    if (probedRadio && !s_userOverrodeLoraRadio) {
+        String curRadio = doc["LoRa_Radio"] | "";
+        if (!curRadio.equalsIgnoreCase(probedRadio)) {
+            doc["LoRa_Radio"] = probedRadio;
+            dirty = true;
+        }
+    } else if (!doc["LoRa_Radio"].is<const char *>()) {
+        doc["LoRa_Radio"] = DEFAULT_LORA_RADIO;
+        dirty = true;
+    }
+    if (dirty) {
+        File out = LittleFS.open("/lora_settings.json", "w");
+        if (out) {
+            serializeJson(doc, out);
+            out.close();
+        }
+    }
+}
+
+float getConfiguredLoraFreqMHz() {
+    JsonDocument doc;
+    ensureLoraSettingsLoaded(doc);
+    double raw = doc["LoRa_Frequency"].as<String>().toDouble();
+    float mhz = (raw > 2000.0) ? (float)(raw / 1000000.0) : (float)raw;
+    return (mhz >= 137.0f && mhz <= 1020.0f) ? mhz : 868.0f;
+}
+
+const char *getConfiguredLoraRadioName() {
+    JsonDocument doc;
+    ensureLoraSettingsLoaded(doc);
+    String stored = doc["LoRa_Radio"] | (boardDefaultLoraRadio() ? boardDefaultLoraRadio() : DEFAULT_LORA_RADIO);
+    if (stored.equalsIgnoreCase("SX1262")) {
+        loraRadioVariant = LoRaRadioVariant::SX1262;
+        return "SX1262";
+    }
+    loraRadioVariant = LoRaRadioVariant::SX1276;
+    return "SX1276";
+}
+
 void selectRadioVariant(JsonDocument &doc) {
-    String stored = doc["LoRa_Radio"] | DEFAULT_LORA_RADIO;
-    if (stored.equalsIgnoreCase("SX1262")) { loraRadioVariant = LoRaRadioVariant::SX1262; }
+    String stored = doc["LoRa_Radio"] | (boardDefaultLoraRadio() ? boardDefaultLoraRadio() : DEFAULT_LORA_RADIO);
+    loraRadioVariant = stored.equalsIgnoreCase("SX1262") ? LoRaRadioVariant::SX1262 : LoRaRadioVariant::SX1276;
     std::vector<Option> radioOptions = {
         {"SX1276", []() {}},
         {"SX1262", []() {}}
@@ -324,12 +401,21 @@ void selectRadioVariant(JsonDocument &doc) {
         radioOptions, MENU_TYPE_SUBMENU, "LoRa Radio", (loraRadioVariant == LoRaRadioVariant::SX1262) ? 1 : 0
     );
     if (selected >= 0) {
+        s_userOverrodeLoraRadio = true;
         loraRadioVariant = (selected == 1) ? LoRaRadioVariant::SX1262 : LoRaRadioVariant::SX1276;
         doc["LoRa_Radio"] = (loraRadioVariant == LoRaRadioVariant::SX1262) ? "SX1262" : "SX1276";
         File cfg = LittleFS.open("/lora_settings.json", "w");
-        serializeJson(doc, cfg);
-        cfg.close();
+        if (cfg) {
+            serializeJson(doc, cfg);
+            cfg.close();
+        }
     }
+}
+
+void selectLoraRadioMenu() {
+    JsonDocument doc;
+    ensureLoraSettingsLoaded(doc);
+    selectRadioVariant(doc);
 }
 
 void mainloop() {
@@ -398,31 +484,25 @@ void mainloop() {
 }
 
 void lorachat() {
-    // set filesystem thing
     if (!LittleFS.exists("/chats.txt")) {
         File file = LittleFS.open("/chats.txt", "w");
-        file.close();
+        if (file) file.close();
         Serial.println("chat file created :)");
     }
-    if (!LittleFS.exists("/lora_settings.json")) {
-        Serial.println("creating lora settings .json file");
-        JsonDocument doc;
-        File file = LittleFS.open("/lora_settings.json", "w");
-        doc["LoRa_Frequency"] = DEFAULT_LORA_FREQUENCY;
-        doc["LoRa_Name"] = "BruceTest";
-        doc["LoRa_Radio"] = DEFAULT_LORA_RADIO;
-        serializeJson(doc, file);
-        file.close();
-    }
-    File file = LittleFS.open("/lora_settings.json", "r");
     JsonDocument doc;
-    deserializeJson(doc, file);
+    ensureLoraSettingsLoaded(doc);
     displayName = doc["LoRa_Name"].as<String>();
     double BAND = doc["LoRa_Frequency"].as<String>().toDouble();
-    file.close();
-    selectRadioVariant(doc);
-    float bandMHz = (BAND > 1000) ? BAND / 1000000.0f : BAND;
-    if (bandMHz <= 0) {
+    String storedRadio = doc["LoRa_Radio"] | "";
+    if (storedRadio.equalsIgnoreCase("SX1262")) {
+        loraRadioVariant = LoRaRadioVariant::SX1262;
+    } else if (storedRadio.equalsIgnoreCase("SX1276")) {
+        loraRadioVariant = LoRaRadioVariant::SX1276;
+    } else {
+        selectRadioVariant(doc);
+    }
+    float bandMHz = (BAND > 2000.0) ? (float)(BAND / 1000000.0) : (float)BAND;
+    if (!(bandMHz >= 137.0f && bandMHz <= 1020.0f)) {
         displayError("Invalid LoRa frequency", true);
         return;
     }
@@ -454,42 +534,81 @@ void changeusername() {
     tft.fillScreen(TFT_BLACK);
     String username = keyboard("", 64, "Username:");
     if (username == "" || username == "\x1B") return;
-    File file = LittleFS.open("/lora_settings.json", "r");
     JsonDocument doc;
-    deserializeJson(doc, file);
-    file.close();
+    ensureLoraSettingsLoaded(doc);
     doc["LoRa_Name"] = username;
-    file = LittleFS.open("/lora_settings.json", "w");
-    serializeJson(doc, file);
-    file.close();
+    File file = LittleFS.open("/lora_settings.json", "w");
+    if (file) {
+        serializeJson(doc, file);
+        file.close();
+    }
 }
 
 void chfreq() {
-    tft.fillScreen(TFT_BLACK);
-    char buf[15];
-    File file = LittleFS.open("/lora_settings.json", "r");
     JsonDocument doc;
-    deserializeJson(doc, file);
-    file.close();
+    ensureLoraSettingsLoaded(doc);
+    double raw = doc["LoRa_Frequency"].as<String>().toDouble();
+    float curMHz = (raw > 2000.0) ? (float)(raw / 1000000.0) : (float)raw;
+    if (curMHz < 137.0f || curMHz > 1020.0f) curMHz = 868.000f;
 
-    double dfreq = doc["LoRa_Frequency"].as<String>().toDouble();
-    dfreq = dfreq / 1000000;
-    snprintf(buf, sizeof(buf), "%.3f", dfreq);
-    String freq = num_keyboard(buf, 12, "in Mhz");
-    dfreq = freq.toDouble();
-    if (dfreq == 0 || freq == "\x1B") {
-        displayError("Invalid value");
-        return;
-    } else if (dfreq > 1000) {
-        displayError("Invalid value, Exceeds 1Ghz");
-        return;
+    static constexpr float kLoraPresets[5] = {433.175f, 868.000f, 869.525f, 915.000f, 923.200f};
+    static const char *kLoraLabels[5] = {
+        "433.175 MHz (433)",
+        "868.000 MHz (EU868)",
+        "869.525 MHz (Mesh EU)",
+        "915.000 MHz (US/AU915)",
+        "923.200 MHz (AS923)",
+    };
+
+    int defaultIdx = 5;
+    for (int i = 0; i < 5; i++) {
+        if (fabsf(curMHz - kLoraPresets[i]) < 0.05f) {
+            defaultIdx = i;
+            break;
+        }
     }
-    dfreq = dfreq * 1000000;
-    snprintf(buf, sizeof(buf), "%.2f", dfreq);
-    doc["LoRa_Frequency"] = buf;
 
-    file = LittleFS.open("/lora_settings.json", "w");
-    serializeJson(doc, file);
-    file.close();
+    int action = 0;
+    double chosenMHz = curMHz;
+    options.clear();
+    for (int i = 0; i < 5; i++) {
+        options.push_back(
+            {kLoraLabels[i],
+             [&, i]() {
+                 chosenMHz = kLoraPresets[i];
+                 action = 1;
+             }}
+        );
+    }
+    options.push_back({"Custom Input...", [&]() { action = 2; }});
+    options.push_back({"Back", [&]() { action = 0; }});
+    loopOptions(options, MENU_TYPE_SUBMENU, "LoRa Frequency", defaultIdx);
+    options.clear();
+
+    if (action == 2) {
+        tft.fillScreen(TFT_BLACK);
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%.3f", curMHz);
+        String freq = num_keyboard(buf, 12, "Frequency (MHz):");
+        if (freq == "\x1B" || freq.length() == 0) return;
+        double parsed = freq.toDouble();
+        if (!(parsed >= 137.0 && parsed <= 1020.0)) {
+            displayError("Invalid LoRa freq");
+            return;
+        }
+        chosenMHz = parsed;
+        action = 1;
+    }
+
+    if (action == 1) {
+        char hzBuf[20];
+        snprintf(hzBuf, sizeof(hzBuf), "%.2f", chosenMHz * 1000000.0);
+        doc["LoRa_Frequency"] = hzBuf;
+        File file = LittleFS.open("/lora_settings.json", "w");
+        if (file) {
+            serializeJson(doc, file);
+            file.close();
+        }
+    }
 }
 #endif
