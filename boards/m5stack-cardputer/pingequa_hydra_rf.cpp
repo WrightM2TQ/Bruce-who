@@ -396,6 +396,10 @@ bool pingequaM5CapProbeFailRescue() {
     return true;
 }
 
+static bool isOfficialCapCc1101Label(const char *label) {
+    return label && (strcmp(label, "Cap CC1101") == 0 || strcmp(label, "M5 Cap") == 0);
+}
+
 void pingequaHydraRegisterPresets() {
     if (!UseTCA8418) return;
     for (const auto &p : bruceConfigPins.CC1101_presets) {
@@ -403,7 +407,9 @@ void pingequaHydraRegisterPresets() {
     }
 
     for (auto &p : bruceConfigPins.CC1101_presets) {
-        if (p.label && strcmp(p.label, "M5 Cap") == 0) {
+        if (isOfficialCapCc1101Label(p.label)) {
+            p.label = "Cap CC1101";
+            p.legacyLabel = "M5 Cap";
             p.wiringQrUrl = PINGEQUA_M5CAP_CC1101_DOCS_URL;
             p.bandSwitchPolicy = BruceConfigPins::BandSwitchPolicy::GPIO_AND_GDO2_3BAND_INV_LOW;
             p.bandSwitchPin = PINGEQUA_M5CAP_CC1101_SW0_PIN;
@@ -432,15 +438,15 @@ void pingequaHydraRegisterPresets() {
 
     auto makeHydraPreset = [&](const char *label,
                                const char *shortLabel,
+                               const char *variantLabel,
                                float freq,
-                               int scanRange,
-                               bool forNrfMenu) {
+                               int scanRange) {
         BruceConfigPins::SPIPinPreset p;
         p.label = label;
-        p.pins = forNrfMenu ? nrfPins : ccPins;
+        p.pins = ccPins;
         p.wiringQrUrl = PINGEQUA_HYDRA_WIKI_URL;
         p.hasCompanionPins = true;
-        p.companionPins = forNrfMenu ? ccPins : nrfPins;
+        p.companionPins = nrfPins;
         p.shortLabel = shortLabel;
         p.defaultFreq = freq;
         p.defaultScanRange = scanRange;
@@ -450,27 +456,19 @@ void pingequaHydraRegisterPresets() {
         p.onDeselect = &pingequaHydraOnDeselect;
         p.onNrf24Enter = &pingequaHydraOnNrf24Enter;
         p.onNrf24Exit = &pingequaHydraOnNrf24Exit;
+        p.groupLabel = "PINGEQUA Hydra RF";
+        p.variantLabel = variantLabel;
         return p;
     };
 
     bruceConfigPins.CC1101_presets.push_back(
-        makeHydraPreset("PINGEQUA Hydra RF 424", "PINGEQUA Hydra 424", 433.92f, 1, false)
+        makeHydraPreset("PINGEQUA Hydra RF 424", "PINGEQUA Hydra 424", "424 (433.92 MHz)", 433.92f, 1)
     );
     bruceConfigPins.CC1101_presets.push_back(
-        makeHydraPreset("PINGEQUA Hydra RF 824", "PINGEQUA Hydra 824", 868.35f, 2, false)
+        makeHydraPreset("PINGEQUA Hydra RF 824", "PINGEQUA Hydra 824", "824 (868.35 MHz)", 868.35f, 2)
     );
     bruceConfigPins.CC1101_presets.push_back(
-        makeHydraPreset("PINGEQUA Hydra RF 924", "PINGEQUA Hydra 924", 915.00f, 2, false)
-    );
-
-    bruceConfigPins.NRF24_presets.push_back(
-        makeHydraPreset("PINGEQUA Hydra RF 424", "PINGEQUA Hydra 424", 433.92f, 1, true)
-    );
-    bruceConfigPins.NRF24_presets.push_back(
-        makeHydraPreset("PINGEQUA Hydra RF 824", "PINGEQUA Hydra 824", 868.35f, 2, true)
-    );
-    bruceConfigPins.NRF24_presets.push_back(
-        makeHydraPreset("PINGEQUA Hydra RF 924", "PINGEQUA Hydra 924", 915.00f, 2, true)
+        makeHydraPreset("PINGEQUA Hydra RF 924", "PINGEQUA Hydra 924", "924 (915.00 MHz)", 915.00f, 2)
     );
 }
 
@@ -620,7 +618,7 @@ PingequaAdvCapDetectResult pingequaAdvAutoDetectCaps() {
     // Step 2B: Probe official M5 Cap CC1101 (+ onboard ST25R3916 NFC) on CS=5.
     if (silentProbeAdvCc1101(PINGEQUA_M5CAP_CC1101_CS_PIN, PINGEQUA_M5CAP_CC1101_GDO0_PIN)) {
         for (const auto &p : bruceConfigPins.CC1101_presets) {
-            if (p.label && strcmp(p.label, "M5 Cap") == 0) {
+            if (isOfficialCapCc1101Label(p.label)) {
                 bruceConfigPins.applySpiPreset(p, false, false, true);
                 break;
             }

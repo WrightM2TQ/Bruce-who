@@ -64,7 +64,8 @@ void _setup_gpio() {
     // plus PINGEQUA Stick RF 424 top/Grove module (locks 433.92 MHz + 387-464 MHz narrowband scan).
     {
         BruceConfigPins::SPIPinPreset stickRfCc;
-        stickRfCc.label = "PINGEQUA Stick RF 424";
+        stickRfCc.label = "PINGEQUA Stick RF";
+        stickRfCc.legacyLabel = "PINGEQUA Stick RF 424";
         stickRfCc.pins = bruceConfigPins.CC1101_bus;
         stickRfCc.wiringQrUrl = "https://wiki.pingequa.com/stick-rf";
         stickRfCc.hasCompanionPins = true;
@@ -173,7 +174,8 @@ void stickCPlus2AutoDetectStickRf() {
         digitalWrite(32, LOW);
         pinMode(33, OUTPUT);
         digitalWrite(33, HIGH);
-        if (bruceConfigPins.rfModule == CC1101_SPI_MODULE && prevLbl == "PINGEQUA Stick RF 424") {
+        if (bruceConfigPins.rfModule == CC1101_SPI_MODULE &&
+            (prevLbl == "PINGEQUA Stick RF" || prevLbl == "PINGEQUA Stick RF 424")) {
             bruceConfigPins.deselectActiveRfPreset(false);
             bruceConfigPins.rfModule = M5_RF_MODULE;
         }

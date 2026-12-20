@@ -220,6 +220,11 @@ public:
         bool (*onProbeFail)() = nullptr;
         void (*onNrf24Enter)() = nullptr;
         void (*onNrf24Exit)() = nullptr;
+        // Optional two-level menu grouping in setRFModuleMenu() (0 brand #ifdefs in src/).
+        const char *groupLabel = nullptr;
+        const char *variantLabel = nullptr;
+        // Optional legacy /brucePins.conf rfPreset label for seamless upgrade compatibility.
+        const char *legacyLabel = nullptr;
     };
 
     const char *filepath = "/brucePins.conf";
@@ -349,6 +354,7 @@ public:
     static bool isValidSubGhzFreq(float mhz);
     void syncPresetVariantForFrequency(float mhz);
     String formatActiveRfBadge(float mhz) const;
+    String formatActiveNrf24Badge() const;
     bool hasCustomNonPresetRfWiring() const;
     int findActiveCC1101PresetIndex() const;
     int findActiveNRF24PresetIndex() const;

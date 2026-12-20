@@ -134,15 +134,20 @@ void _setup_gpio() {
     // Alt wiring: M5Stack Cap CC1101, shares the default SPI port with the SD card and the cap's
     // own ST25R3916. https://docs.m5stack.com/en/cap/Cap_CC1101
 #ifdef CAP_CC1101_SS_PIN
-    bruceConfigPins.CC1101_presets = {
-        {"M5 Cap",
-         {bruceConfigPins.outer_bus.sck,
-          bruceConfigPins.outer_bus.miso,
-          bruceConfigPins.outer_bus.mosi,
-          (gpio_num_t)CAP_CC1101_SS_PIN,
-          (gpio_num_t)CAP_CC1101_GDO0_PIN,
-          GPIO_NUM_NC}}
-    };
+    {
+        BruceConfigPins::SPIPinPreset capCc;
+        capCc.label = "Cap CC1101";
+        capCc.pins = {
+            bruceConfigPins.outer_bus.sck,
+            bruceConfigPins.outer_bus.miso,
+            bruceConfigPins.outer_bus.mosi,
+            (gpio_num_t)CAP_CC1101_SS_PIN,
+            (gpio_num_t)CAP_CC1101_GDO0_PIN,
+            GPIO_NUM_NC
+        };
+        capCc.legacyLabel = "M5 Cap";
+        bruceConfigPins.CC1101_presets = {capCc};
+    }
 #endif
 
     //    Keyboard.begin();

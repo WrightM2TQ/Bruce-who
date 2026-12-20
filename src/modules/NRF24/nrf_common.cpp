@@ -28,16 +28,27 @@ void nrf_info() {
 }
 
 static const BruceConfigPins::SPIPinPreset *findNrf24HookPreset() {
+    auto nrfBusMatches = [](const BruceConfigPins::SPIPins &pins) {
+        return pins.sck == bruceConfigPins.NRF24_bus.sck &&
+               pins.miso == bruceConfigPins.NRF24_bus.miso &&
+               pins.mosi == bruceConfigPins.NRF24_bus.mosi &&
+               pins.cs == bruceConfigPins.NRF24_bus.cs &&
+               pins.io0 == bruceConfigPins.NRF24_bus.io0;
+    };
     const BruceConfigPins::SPIPinPreset *preset = bruceConfigPins.getActiveNrf24Preset();
-    if (!preset) preset = bruceConfigPins.getActiveRfPreset();
     if (preset && (preset->onNrf24Enter || preset->onNrf24Exit)) return preset;
+    const BruceConfigPins::SPIPinPreset *rfPreset = bruceConfigPins.getActiveRfPreset();
+    if (rfPreset && rfPreset->hasCompanionPins &&
+        (rfPreset->onNrf24Enter || rfPreset->onNrf24Exit) &&
+        nrfBusMatches(rfPreset->companionPins)) {
+        return rfPreset;
+    }
     for (const auto &p : bruceConfigPins.NRF24_presets) {
-        if ((p.onNrf24Enter || p.onNrf24Exit) &&
-            p.pins.sck == bruceConfigPins.NRF24_bus.sck &&
-            p.pins.miso == bruceConfigPins.NRF24_bus.miso &&
-            p.pins.mosi == bruceConfigPins.NRF24_bus.mosi &&
-            p.pins.cs == bruceConfigPins.NRF24_bus.cs &&
-            p.pins.io0 == bruceConfigPins.NRF24_bus.io0) {
+        if ((p.onNrf24Enter || p.onNrf24Exit) && nrfBusMatches(p.pins)) return &p;
+    }
+    for (const auto &p : bruceConfigPins.CC1101_presets) {
+        if (p.hasCompanionPins && (p.onNrf24Enter || p.onNrf24Exit) &&
+            nrfBusMatches(p.companionPins)) {
             return &p;
         }
     }

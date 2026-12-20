@@ -69,29 +69,29 @@ void _setup_gpio() {
             pinMode(1, OUTPUT);
             digitalWrite(1, LOW);
         };
-        auto makeStickS3Preset = [&](const char *name, float freq, int scanRange, bool forNrfMenu) {
+        auto makeStickS3Preset = [&](const char *name,
+                                     const char *variantLabel,
+                                     float freq,
+                                     int scanRange) {
             BruceConfigPins::SPIPinPreset p;
             p.label = name;
-            p.pins = forNrfMenu ? bruceConfigPins.NRF24_bus : bruceConfigPins.CC1101_bus;
+            p.pins = bruceConfigPins.CC1101_bus;
             p.wiringQrUrl = "https://wiki.pingequa.com/rf-pack";
             p.hasCompanionPins = true;
-            p.companionPins = forNrfMenu ? bruceConfigPins.CC1101_bus : bruceConfigPins.NRF24_bus;
+            p.companionPins = bruceConfigPins.NRF24_bus;
             p.shortLabel = name;
             p.defaultFreq = freq;
             p.defaultScanRange = scanRange;
             p.onNrf24Enter = onStickS3NrfEnter;
             p.onNrf24Exit = onStickS3NrfExit;
+            p.groupLabel = "PINGEQUA RF Pack";
+            p.variantLabel = variantLabel;
             return p;
         };
         bruceConfigPins.CC1101_presets = {
-            makeStickS3Preset("PINGEQUA RF 424", 433.92f, 1, false),
-            makeStickS3Preset("PINGEQUA RF 824", 868.35f, 2, false),
-            makeStickS3Preset("PINGEQUA RF 924", 915.00f, 2, false),
-        };
-        bruceConfigPins.NRF24_presets = {
-            makeStickS3Preset("PINGEQUA RF 424", 433.92f, 1, true),
-            makeStickS3Preset("PINGEQUA RF 824", 868.35f, 2, true),
-            makeStickS3Preset("PINGEQUA RF 924", 915.00f, 2, true),
+            makeStickS3Preset("PINGEQUA RF 424", "424 (433.92 MHz)", 433.92f, 1),
+            makeStickS3Preset("PINGEQUA RF 824", "824 (868.35 MHz)", 868.35f, 2),
+            makeStickS3Preset("PINGEQUA RF 924", "924 (915.00 MHz)", 915.00f, 2),
         };
     }
 #if !defined(LITE_VERSION)

@@ -37,7 +37,10 @@ void NRF24Menu::optionsMenu() {
 
         addOptionToMainMenu();
 
-        selectedIdx = loopOptions(options, MENU_TYPE_SUBMENU, "NRF24", selectedIdx);
+        String title = "NRF24";
+        String nrfBadge = bruceConfigPins.formatActiveNrf24Badge();
+        if (nrfBadge.length() > 0) title += " (" + nrfBadge + ")";
+        selectedIdx = loopOptions(options, MENU_TYPE_SUBMENU, title.c_str(), selectedIdx);
         if (selectedIdx < 0 || returnToMenu) break;
     }
 }
@@ -52,7 +55,7 @@ void NRF24Menu::configMenu() {
             {bruceConfigPins.NRF24_presets[i].label,
              [i]() {
                  const auto preset = bruceConfigPins.NRF24_presets[i];
-                 bruceConfigPins.applySpiPreset(preset, true, true);
+                 bruceConfigPins.applySpiPreset(preset, true, true, true);
                  const char *badge =
                      preset.shortLabel ? preset.shortLabel : (preset.label ? preset.label : "NRF24");
                  displaySuccess(String(badge) + " Ready");

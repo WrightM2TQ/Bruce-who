@@ -607,12 +607,33 @@ static bool spiBusMatchesPreset(const BruceConfigPins::SPIPins &bus, const Bruce
            bus.io0 == p.io0;
 }
 
+static bool presetMatchesLabel(const BruceConfigPins::SPIPinPreset &p, const String &lbl) {
+    if (lbl.length() == 0) return false;
+    if (p.label && lbl == p.label) return true;
+    if (p.legacyLabel && lbl == p.legacyLabel) return true;
+    return false;
+}
+
 static bool presetSharesWiringFamily(
     const BruceConfigPins::SPIPinPreset &a, const BruceConfigPins::SPIPinPreset &b
 ) {
     if (!spiBusMatchesPreset(a.pins, b.pins)) return false;
     if (a.hasCompanionPins != b.hasCompanionPins) return false;
     if (a.hasCompanionPins && !spiBusMatchesPreset(a.companionPins, b.companionPins)) return false;
+    return true;
+}
+
+static bool presetMatchesCcWiring(
+    const BruceConfigPins::SPIPinPreset &ccPreset,
+    const BruceConfigPins::SPIPinPreset &incoming,
+    bool incomingFromNrf
+) {
+    if (!incomingFromNrf) return presetSharesWiringFamily(ccPreset, incoming);
+    if (!incoming.hasCompanionPins) return false;
+    if (!spiBusMatchesPreset(ccPreset.pins, incoming.companionPins)) return false;
+    if (ccPreset.hasCompanionPins && !spiBusMatchesPreset(ccPreset.companionPins, incoming.pins)) {
+        return false;
+    }
     return true;
 }
 
@@ -669,6 +690,22 @@ String BruceConfigPins::formatActiveRfBadge(float mhz) const {
     return badge;
 }
 
+String BruceConfigPins::formatActiveNrf24Badge() const {
+    const SPIPinPreset *active = getActiveNrf24Preset();
+    if (active) {
+        const char *lbl = (active->groupLabel && active->groupLabel[0] != '\0') ? active->groupLabel : active->label;
+        return lbl ? String(lbl) : String("");
+    }
+    const SPIPinPreset *rfActive = getActiveRfPreset();
+    if (rfActive && rfActive->hasCompanionPins &&
+        spiBusMatchesPreset(NRF24_bus, rfActive->companionPins)) {
+        const char *lbl =
+            (rfActive->groupLabel && rfActive->groupLabel[0] != '\0') ? rfActive->groupLabel : rfActive->label;
+        return lbl ? String(lbl) : String("");
+    }
+    return String("");
+}
+
 bool BruceConfigPins::hasCustomNonPresetRfWiring() const {
     if (rfModule != CC1101_SPI_MODULE) return false;
     if (rfPresetLabel.length() > 0) return false;
@@ -683,7 +720,7 @@ int BruceConfigPins::findActiveCC1101PresetIndex() const {
     if (rfModule != CC1101_SPI_MODULE) return -1;
     if (rfPresetLabel.length() > 0) {
         for (size_t i = 0; i < CC1101_presets.size(); i++) {
-            if (CC1101_presets[i].label && rfPresetLabel == CC1101_presets[i].label &&
+            if (presetMatchesLabel(CC1101_presets[i], rfPresetLabel) &&
                 spiBusMatchesPreset(CC1101_bus, CC1101_presets[i].pins)) {
                 return (int)i;
             }
@@ -704,7 +741,7 @@ int BruceConfigPins::findActiveCC1101PresetIndex() const {
 int BruceConfigPins::findActiveNRF24PresetIndex() const {
     if (rfPresetLabel.length() > 0) {
         for (size_t i = 0; i < NRF24_presets.size(); i++) {
-            if (NRF24_presets[i].label && rfPresetLabel == NRF24_presets[i].label &&
+            if (presetMatchesLabel(NRF24_presets[i], rfPresetLabel) &&
                 spiBusMatchesPreset(NRF24_bus, NRF24_presets[i].pins)) {
                 return (int)i;
             }
@@ -748,7 +785,7 @@ void BruceConfigPins::deselectActiveRfPreset(bool persist) {
     const SPIPinPreset *oldPreset = getActiveRfPreset();
     if (!oldPreset && rfPresetLabel.length() > 0) {
         for (const auto &p : CC1101_presets) {
-            if (p.label && rfPresetLabel == p.label) {
+            if (presetMatchesLabel(p, rfPresetLabel)) {
                 oldPreset = &p;
                 break;
             }
@@ -765,13 +802,14 @@ void BruceConfigPins::applySpiPreset(
     const SPIPinPreset *oldPreset = getActiveRfPreset();
     if (!oldPreset && rfPresetLabel.length() > 0) {
         for (const auto &p : CC1101_presets) {
-            if (p.label && rfPresetLabel == p.label) {
+            if (presetMatchesLabel(p, rfPresetLabel)) {
                 oldPreset = &p;
                 break;
             }
         }
     }
-    if (oldPreset && oldPreset->onDeselect && !presetSharesWiringFamily(*oldPreset, preset) &&
+    const bool sameFamilyActive = oldPreset && presetMatchesCcWiring(*oldPreset, preset, fromNrf24Menu);
+    if (oldPreset && oldPreset->onDeselect && !sameFamilyActive &&
         (!oldPreset->label || !preset.label || strcmp(oldPreset->label, preset.label) != 0)) {
         oldPreset->onDeselect();
     }
@@ -797,7 +835,11 @@ void BruceConfigPins::applySpiPreset(
                 rfScanRange = scanRangeForFrequency(rfFreq);
             }
         }
-        rfPresetLabel = preset.label ? String(preset.label) : String("");
+        if (fromNrf24Menu && sameFamilyActive && oldPreset->label) {
+            rfPresetLabel = String(oldPreset->label);
+        } else {
+            rfPresetLabel = preset.label ? String(preset.label) : String("");
+        }
         if (keepValidFreq) syncPresetVariantForFrequency(rfFreq);
     } else {
         rfPresetLabel = "";
