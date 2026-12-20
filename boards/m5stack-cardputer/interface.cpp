@@ -136,7 +136,7 @@ void _setup_gpio() {
 #ifdef CAP_CC1101_SS_PIN
     {
         BruceConfigPins::SPIPinPreset capCc;
-        capCc.label = "Cap CC1101";
+        capCc.label = "M5 CAP CC1101";
         capCc.pins = {
             bruceConfigPins.outer_bus.sck,
             bruceConfigPins.outer_bus.miso,

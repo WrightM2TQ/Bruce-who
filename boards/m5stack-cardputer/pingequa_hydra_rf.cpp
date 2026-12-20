@@ -397,7 +397,9 @@ bool pingequaM5CapProbeFailRescue() {
 }
 
 static bool isOfficialCapCc1101Label(const char *label) {
-    return label && (strcmp(label, "Cap CC1101") == 0 || strcmp(label, "M5 Cap") == 0);
+    return label &&
+           (strcmp(label, "M5 CAP CC1101") == 0 || strcmp(label, "Cap CC1101") == 0 ||
+            strcmp(label, "M5 Cap") == 0);
 }
 
 void pingequaHydraRegisterPresets() {
@@ -408,7 +410,7 @@ void pingequaHydraRegisterPresets() {
 
     for (auto &p : bruceConfigPins.CC1101_presets) {
         if (isOfficialCapCc1101Label(p.label)) {
-            p.label = "Cap CC1101";
+            p.label = "M5 CAP CC1101";
             p.legacyLabel = "M5 Cap";
             p.wiringQrUrl = PINGEQUA_M5CAP_CC1101_DOCS_URL;
             p.bandSwitchPolicy = BruceConfigPins::BandSwitchPolicy::GPIO_AND_GDO2_3BAND_INV_LOW;
