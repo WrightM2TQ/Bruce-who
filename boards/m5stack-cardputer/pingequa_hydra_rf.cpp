@@ -68,10 +68,10 @@ bool pingequaHydraIsActive() {
 
 void pingequaHydraPreStorageSetup() {
     if (!UseTCA8418) return;
-    // Safe pre-SD state across Hydra RF, official M5 Cap, and Scout Cap v1.0 (zero G4 drive, zero G5 contention).
+    // Safe pre-SD state across Hydra RF, official M5 Cap, and Scout Cap v1.0 (zero G4 drive; weak pullup parks CS=5/6/13).
     pinMode(PINGEQUA_M5CAP_POWER_EN_PIN, INPUT);
     pinMode(PINGEQUA_HYDRA_NRF24_CE_PIN, INPUT);
-    pinMode(PINGEQUA_HYDRA_CC1101_GDO0_PIN, INPUT);
+    pinMode(PINGEQUA_HYDRA_CC1101_GDO0_PIN, INPUT_PULLUP);
     pinMode(PINGEQUA_HYDRA_NRF24_CS_PIN, INPUT_PULLUP);
     pinMode(PINGEQUA_HYDRA_CC1101_CS_PIN, INPUT_PULLUP);
     pinMode(PINGEQUA_HYDRA_SW_PIN, INPUT);
@@ -554,11 +554,16 @@ PingequaAdvCapDetectResult pingequaAdvAutoDetectCaps() {
         return s_lastAdvCapDetect;
     }
 
-    // Step 2: G3 HIGH for 10ms enables M5 Cap CC1101 DC-DC or releases M5 Cap LoRa-1262 SX1262 RST.
+    // Step 2: Pulse G3 LOW (250us >= 100us SX1262 NRESET spec) then HIGH for 10ms so SX1262 deterministically
+    // resets into STDBY_RC (BUSY=LOW) across warm reboots, or enables M5 Cap CC1101 DC-DC.
     pinMode(PINGEQUA_HYDRA_CC1101_CS_PIN, INPUT);
     pinMode(PINGEQUA_HYDRA_NRF24_CE_PIN, INPUT);
+    pinMode(PINGEQUA_M5CAP_LORA_CS_PIN, INPUT_PULLUP);
     pinMode(PINGEQUA_HYDRA_NRF24_CS_PIN, INPUT_PULLUP);
+    digitalWrite(PINGEQUA_M5CAP_POWER_EN_PIN, LOW);
     pinMode(PINGEQUA_M5CAP_POWER_EN_PIN, OUTPUT);
+    digitalWrite(PINGEQUA_M5CAP_POWER_EN_PIN, LOW);
+    delayMicroseconds(250);
     digitalWrite(PINGEQUA_M5CAP_POWER_EN_PIN, HIGH);
     delay(10);
 
