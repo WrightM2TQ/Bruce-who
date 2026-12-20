@@ -42,6 +42,7 @@ bool startBLEJammer(BLEJamMode mode, int param) {
     currentMode = mode;
     NRF24_MODE nrfMode = nrf_setMode();
     if (!CHECK_NRF_SPI(nrfMode)) return false;
+    nrf_prepare_bus();
 
     switch (mode) {
         case BLE_JAM_ADV_CHANNELS:
@@ -128,7 +129,9 @@ void stopBLEJammer() {
     if (CHECK_NRF_SPI(mode)) {
         NRFradio.stopConstCarrier();
         NRFradio.powerDown(); // FIX: explicit power-down for clean shutdown
+        nrf_release_bus();
     }
+    nrf24Initialized = false;
     bleJammingActive = false;
     isHopping = false;
     currentChannelIndex = 0;

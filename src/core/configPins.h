@@ -188,15 +188,43 @@ public:
         }
     };
 
+    enum class BandSwitchPolicy : uint8_t {
+        NONE = 0,
+        GPIO_AND_GDO2_3BAND = 1,         // Dual-line 3-band (<360 / 360..600 / >600 MHz) via GPIO + CC1101 GDO2
+        GPIO_AND_GDO2_3BAND_INV_LOW = 2, // Dual-line 3-band (<374 / 374..650.5 / >650.5 MHz) with GDO2 high on low/high bands
+    };
+
     // An alternate wiring a board can offer for CC1101_bus/NRF24_bus (e.g. a legacy Grove module
-    // vs. sharing the SD card's SPI bus, or an M5Stack Cap module). Populated per-board in
+    // vs. sharing the SD card's SPI bus, or an expansion cap/pack). Populated per-board in
     // _setup_gpio(); the generic menus in settings.cpp/NRF24.cpp just list whatever is here, so a
     // new board declares its own alt wiring without editing shared code.
     struct SPIPinPreset {
-        const char *label;
-        SPIPins pins;
+        const char *label = nullptr;
+        SPIPins pins = {};
         // Optional wiring-diagram URL shown as a QR code if the module isn't found with this preset.
         const char *wiringQrUrl = nullptr;
+        // Optional companion SPI bus applied atomically (NRF24 in CC1101_presets, or CC1101 in NRF24_presets).
+        bool hasCompanionPins = false;
+        SPIPins companionPins = {};
+        // Optional short badge for top-bar display; falls back to label if nullptr.
+        const char *shortLabel = nullptr;
+        // Optional default frequency (<= 0.0f = keep valid rfFreq, fallback 433.92f) and scan range (-1 = keep).
+        float defaultFreq = 0.0f;
+        int defaultScanRange = -1;
+        // Optional antenna band-switch policy and GPIO control pin.
+        BandSwitchPolicy bandSwitchPolicy = BandSwitchPolicy::NONE;
+        int bandSwitchPin = -1;
+        // Optional board lifecycle hooks (keeps src/ free of board/brand #ifdefs).
+        void (*onSelect)() = nullptr;
+        void (*onDeselect)() = nullptr;
+        bool (*onProbeFail)() = nullptr;
+        void (*onNrf24Enter)() = nullptr;
+        void (*onNrf24Exit)() = nullptr;
+        // Optional two-level menu grouping in setRFModuleMenu() (0 brand #ifdefs in src/).
+        const char *groupLabel = nullptr;
+        const char *variantLabel = nullptr;
+        // Optional legacy /brucePins.conf rfPreset label for seamless upgrade compatibility.
+        const char *legacyLabel = nullptr;
     };
 
     const char *filepath = "/brucePins.conf";
@@ -251,6 +279,7 @@ public:
     float rfFreq = 433.92;
     int rfFxdFreq = 1;
     int rfScanRange = 3;
+    String rfPresetLabel = "";
 
     // iButton Pin
     int iButton = 0;
@@ -321,6 +350,23 @@ public:
     void setRfFxdFreq(float value);
     void setRfScanRange(int value, int fxdFreq = 0);
     void validateRfScanRangeValue();
+    static int scanRangeForFrequency(float mhz);
+    static bool isValidSubGhzFreq(float mhz);
+    void syncPresetVariantForFrequency(float mhz);
+    String formatActiveRfBadge(float mhz) const;
+    String formatActiveNrf24Badge() const;
+    bool hasCustomNonPresetRfWiring() const;
+    int findActiveCC1101PresetIndex() const;
+    int findActiveNRF24PresetIndex() const;
+    const SPIPinPreset *getActiveRfPreset() const;
+    const SPIPinPreset *getActiveNrf24Preset() const;
+    void deselectActiveRfPreset(bool persist = false);
+    void applySpiPreset(
+        const SPIPinPreset &preset,
+        bool fromNrf24Menu = false,
+        bool persist = true,
+        bool keepValidFreq = false
+    );
 
     // iButton
     void setiButtonPin(int value);
@@ -356,3 +402,6 @@ template <typename T>
 inline void applyBoardDefault(T &cur, const T &genericDefault, const T &boardDefault) {
     if (cur == genericDefault) cur = boardDefault;
 }
+
+void applyActiveRfBandSwitch(float frequencyMHz);
+void resetActiveRfBandSwitchCache();

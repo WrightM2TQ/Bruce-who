@@ -27,6 +27,69 @@ void nrf_info() {
     while (!check(AnyKeyPress)) { vTaskDelay(pdMS_TO_TICKS(1)); }
 }
 
+static const BruceConfigPins::SPIPinPreset *findNrf24HookPreset() {
+    auto nrfBusMatches = [](const BruceConfigPins::SPIPins &pins) {
+        return pins.sck == bruceConfigPins.NRF24_bus.sck &&
+               pins.miso == bruceConfigPins.NRF24_bus.miso &&
+               pins.mosi == bruceConfigPins.NRF24_bus.mosi &&
+               pins.cs == bruceConfigPins.NRF24_bus.cs &&
+               pins.io0 == bruceConfigPins.NRF24_bus.io0;
+    };
+    const BruceConfigPins::SPIPinPreset *preset = bruceConfigPins.getActiveNrf24Preset();
+    if (preset && (preset->onNrf24Enter || preset->onNrf24Exit)) return preset;
+    const BruceConfigPins::SPIPinPreset *rfPreset = bruceConfigPins.getActiveRfPreset();
+    if (rfPreset && rfPreset->hasCompanionPins &&
+        (rfPreset->onNrf24Enter || rfPreset->onNrf24Exit) &&
+        nrfBusMatches(rfPreset->companionPins)) {
+        return rfPreset;
+    }
+    for (const auto &p : bruceConfigPins.NRF24_presets) {
+        if ((p.onNrf24Enter || p.onNrf24Exit) && nrfBusMatches(p.pins)) return &p;
+    }
+    for (const auto &p : bruceConfigPins.CC1101_presets) {
+        if (p.hasCompanionPins && (p.onNrf24Enter || p.onNrf24Exit) &&
+            nrfBusMatches(p.companionPins)) {
+            return &p;
+        }
+    }
+    return nullptr;
+}
+
+void nrf_prepare_bus() {
+    const BruceConfigPins::SPIPinPreset *preset = findNrf24HookPreset();
+    if (preset && preset->onNrf24Enter) preset->onNrf24Enter();
+
+    auto sameSpiDistinctCs = [&](const BruceConfigPins::SPIPins &other) {
+        return other.sck == bruceConfigPins.NRF24_bus.sck &&
+               other.miso == bruceConfigPins.NRF24_bus.miso &&
+               other.mosi == bruceConfigPins.NRF24_bus.mosi &&
+               other.cs >= 0 && other.cs != bruceConfigPins.NRF24_bus.cs;
+    };
+    if (sameSpiDistinctCs(bruceConfigPins.SDCARD_bus)) {
+        pinMode(bruceConfigPins.SDCARD_bus.cs, OUTPUT);
+        digitalWrite(bruceConfigPins.SDCARD_bus.cs, HIGH);
+    }
+    if (bruceConfigPins.rfModule == CC1101_SPI_MODULE && sameSpiDistinctCs(bruceConfigPins.CC1101_bus)) {
+        pinMode(bruceConfigPins.CC1101_bus.cs, OUTPUT);
+        digitalWrite(bruceConfigPins.CC1101_bus.cs, HIGH);
+    }
+}
+
+void nrf_release_bus() {
+    const BruceConfigPins::SPIPinPreset *preset = findNrf24HookPreset();
+    if (preset && preset->onNrf24Exit) {
+        preset->onNrf24Exit();
+        return;
+    }
+    if (bruceConfigPins.NRF24_bus.cs >= 0) {
+        pinMode(bruceConfigPins.NRF24_bus.cs, OUTPUT);
+        digitalWrite(bruceConfigPins.NRF24_bus.cs, HIGH);
+    }
+    if (bruceConfigPins.NRF24_bus.io0 >= 0) {
+        digitalWrite(bruceConfigPins.NRF24_bus.io0, LOW);
+    }
+}
+
 bool nrf_start(NRF24_MODE mode) {
     bool result = false;
     if (mode == NRF_MODE_DISABLED) return false;
@@ -42,6 +105,8 @@ bool nrf_start(NRF24_MODE mode) {
     };
 
     if (!CHECK_NRF_SPI(mode)) return result;
+
+    nrf_prepare_bus();
 
     // Always re-assert CE LOW and CS HIGH before begin() — these pins
     // may have been left in an indeterminate state by the previous session,
@@ -67,6 +132,7 @@ bool nrf_start(NRF24_MODE mode) {
         )) {
         result = true;
     } else {
+        nrf_release_bus();
         return false;
     }
     return result;

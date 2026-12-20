@@ -10,6 +10,7 @@ JSValue native_nrf24Send(JSContext *ctx, JSValue *this_val, int argc, JSValue *a
 JSValue native_nrf24Receive(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv);
 JSValue native_nrf24SetChannel(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv);
 JSValue native_nrf24IsConnected(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv);
+void nrf24_js_release();
 }
 
 #endif

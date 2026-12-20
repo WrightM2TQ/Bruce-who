@@ -1,7 +1,19 @@
 #include "core/bus_HAL.h"
 #include "core/powerSave.h"
+#include "modules/rf/rf_utils.h"
 #include <AXP192.h>
+#include <ELECHOUSE_CC1101_SRC_DRV.h>
 #include <interface.h>
+
+#ifndef CC1101_IOCFG1
+#define CC1101_IOCFG1 0x01
+#endif
+#ifndef CC1101_PARTNUM
+#define CC1101_PARTNUM 0x30
+#endif
+#ifndef CC1101_VERSION
+#define CC1101_VERSION 0x31
+#endif
 
 #define SEL_BTN 37
 
@@ -37,18 +49,38 @@ void _setup_gpio() {
     }; // sck,miso,mosi,cs(ss),ce
     bruceConfigPins.SDCARD_bus = {(gpio_num_t)0, (gpio_num_t)36, (gpio_num_t)26, (gpio_num_t)14
     }; // sck,miso,mosi,cs
-    // Alt wiring: CC1101/NRF24 dongle sharing the SD card's SPI bus instead of the Grove module
-    bruceConfigPins.CC1101_presets = {
-        {"Shared SPI",
-         {bruceConfigPins.SDCARD_bus.sck, bruceConfigPins.SDCARD_bus.miso, bruceConfigPins.SDCARD_bus.mosi,
-          GPIO_NUM_33, GPIO_NUM_32, GPIO_NUM_NC},
-         "https://github.com/pr3y/Bruce/blob/main/media/connections/cc1101_stick_SDCard.jpg"}
-    };
-    bruceConfigPins.NRF24_presets = {
-        {"Shared SPI",
-         {bruceConfigPins.SDCARD_bus.sck, bruceConfigPins.SDCARD_bus.miso, bruceConfigPins.SDCARD_bus.mosi,
-          GPIO_NUM_33, GPIO_NUM_32, GPIO_NUM_NC}}
-    };
+    // Alt wiring: CC1101/NRF24 dongle sharing the SD card's SPI bus instead of the Grove module,
+    // plus PINGEQUA Stick RF 424 top/Grove module (locks 433.92 MHz + 387-464 MHz narrowband scan).
+    {
+        BruceConfigPins::SPIPinPreset stickRfCc;
+        stickRfCc.label = "PINGEQUA Stick RF";
+        stickRfCc.legacyLabel = "PINGEQUA Stick RF 424";
+        stickRfCc.pins = bruceConfigPins.CC1101_bus;
+        stickRfCc.wiringQrUrl = "https://wiki.pingequa.com/stick-rf";
+        stickRfCc.hasCompanionPins = true;
+        stickRfCc.companionPins = bruceConfigPins.NRF24_bus;
+        stickRfCc.shortLabel = "PINGEQUA Stick 424";
+        stickRfCc.defaultFreq = 433.92f;
+        stickRfCc.defaultScanRange = 1;
+
+        BruceConfigPins::SPIPinPreset stickRfNrf = stickRfCc;
+        stickRfNrf.pins = bruceConfigPins.NRF24_bus;
+        stickRfNrf.companionPins = bruceConfigPins.CC1101_bus;
+
+        bruceConfigPins.CC1101_presets = {
+            {"Shared SPI",
+             {bruceConfigPins.SDCARD_bus.sck, bruceConfigPins.SDCARD_bus.miso, bruceConfigPins.SDCARD_bus.mosi,
+              GPIO_NUM_33, GPIO_NUM_32, GPIO_NUM_NC},
+             "https://github.com/pr3y/Bruce/blob/main/media/connections/cc1101_stick_SDCard.jpg"},
+            stickRfCc,
+        };
+        bruceConfigPins.NRF24_presets = {
+            {"Shared SPI",
+             {bruceConfigPins.SDCARD_bus.sck, bruceConfigPins.SDCARD_bus.miso, bruceConfigPins.SDCARD_bus.mosi,
+              GPIO_NUM_33, GPIO_NUM_32, GPIO_NUM_NC}},
+            stickRfNrf,
+        };
+    }
 #if !defined(LITE_VERSION)
     bruceConfigPins.W5500_bus = {
         (gpio_num_t)0, (gpio_num_t)36, (gpio_num_t)26, (gpio_num_t)33, (gpio_num_t)25, GPIO_NUM_NC
@@ -112,6 +144,46 @@ void InputHandler(void) {
     NextPress = dwPressed;
     SelPress = selPressed;
 }
+
+void stickCPlus11AutoDetectStickRf() {
+    if (sdcardMounted || bruceConfigPins.hasCustomNonPresetRfWiring()) return;
+    if (bruceConfigPins.rfModule == CC1101_SPI_MODULE && bruceConfigPins.CC1101_bus.cs == (gpio_num_t)33) return;
+    const int prevMod = bruceConfigPins.rfModule, prevRange = bruceConfigPins.rfScanRange;
+    const String prevLbl = bruceConfigPins.rfPresetLabel;
+    const float prevFreq = bruceConfigPins.rfFreq;
+    SPIClass *ccSpi = acquireSPIBus((gpio_num_t)0, (gpio_num_t)33, (gpio_num_t)32);
+    ELECHOUSE_cc1101.setBeginEndLogic(ccSpi == nullptr);
+    ELECHOUSE_cc1101.setSPIinstance(ccSpi);
+    ELECHOUSE_cc1101.setSpiPin(0, 33, 32, 26);
+    ELECHOUSE_cc1101.setGDO0(25);
+    ELECHOUSE_cc1101.Init();
+    const uint8_t p1 = ELECHOUSE_cc1101.SpiReadStatus(CC1101_PARTNUM), v1 = ELECHOUSE_cc1101.SpiReadStatus(CC1101_VERSION);
+    const bool ok = (p1 == 0x00 && ELECHOUSE_cc1101.SpiReadStatus(CC1101_PARTNUM) == 0x00 &&
+                     v1 == ELECHOUSE_cc1101.SpiReadStatus(CC1101_VERSION) && v1 > 0x00 && v1 < 0xFF);
+    if (ok && bruceConfigPins.CC1101_presets.size() > 1) {
+        ELECHOUSE_cc1101.SpiWriteReg(CC1101_IOCFG1, 0x2E);
+        ELECHOUSE_cc1101.setSidle();
+        pinMode(26, OUTPUT);
+        digitalWrite(26, HIGH);
+        bruceConfigPins.applySpiPreset(
+            bruceConfigPins.CC1101_presets[1], false, false, prevMod == CC1101_SPI_MODULE
+        );
+    } else {
+        pinMode(26, INPUT);
+        pinMode(25, INPUT);
+        if (bruceConfigPins.rfModule == CC1101_SPI_MODULE &&
+            (prevLbl == "PINGEQUA Stick RF" || prevLbl == "PINGEQUA Stick RF 424")) {
+            bruceConfigPins.deselectActiveRfPreset(false);
+            bruceConfigPins.rfModule = M5_RF_MODULE;
+        }
+    }
+    if (bruceConfigPins.rfModule != prevMod || bruceConfigPins.rfPresetLabel != prevLbl ||
+        fabsf(bruceConfigPins.rfFreq - prevFreq) > 0.001f || bruceConfigPins.rfScanRange != prevRange) {
+        bruceConfigPins.saveFile();
+    }
+}
+
+void _post_setup_gpio() { stickCPlus11AutoDetectStickRf(); }
 
 void powerOff() { axp192.PowerOff(); }
 #ifndef LITE_VERSION

@@ -1,6 +1,7 @@
 #include "core/powerSave.h"
 #include "core/utils.h"
 #include "hal/bright/bright.h"
+#include "pingequa_hydra_rf.h"
 #include <Adafruit_TCA8418.h>
 #include <Keyboard.h>
 #include <Wire.h>
@@ -133,22 +134,33 @@ void _setup_gpio() {
     // Alt wiring: M5Stack Cap CC1101, shares the default SPI port with the SD card and the cap's
     // own ST25R3916. https://docs.m5stack.com/en/cap/Cap_CC1101
 #ifdef CAP_CC1101_SS_PIN
-    bruceConfigPins.CC1101_presets = {
-        {"M5 Cap",
-         {bruceConfigPins.outer_bus.sck,
-          bruceConfigPins.outer_bus.miso,
-          bruceConfigPins.outer_bus.mosi,
-          (gpio_num_t)CAP_CC1101_SS_PIN,
-          (gpio_num_t)CAP_CC1101_GDO0_PIN,
-          GPIO_NUM_NC}}
-    };
+    {
+        BruceConfigPins::SPIPinPreset capCc;
+        capCc.label = "M5 CAP CC1101";
+        capCc.pins = {
+            bruceConfigPins.outer_bus.sck,
+            bruceConfigPins.outer_bus.miso,
+            bruceConfigPins.outer_bus.mosi,
+            (gpio_num_t)CAP_CC1101_SS_PIN,
+            (gpio_num_t)CAP_CC1101_GDO0_PIN,
+            GPIO_NUM_NC
+        };
+        capCc.legacyLabel = "M5 Cap";
+        bruceConfigPins.CC1101_presets = {capCc};
+    }
 #endif
 
     //    Keyboard.begin();
     pinMode(0, INPUT);
-    pinMode(5, OUTPUT);
-    // Set GPIO5 HIGH for SD card compatibility (thx for the tip @bmorcelli & 7h30th3r0n3)
-    digitalWrite(5, HIGH);
+    UseTCA8418 = pingequaHydraProbeAdvTca8418();
+    if (UseTCA8418) {
+        pingequaHydraRegisterPresets();
+        pingequaHydraPreStorageSetup();
+    } else {
+        pinMode(5, OUTPUT);
+        // Set GPIO5 HIGH for SD card compatibility (thx for the tip @bmorcelli & 7h30th3r0n3)
+        digitalWrite(5, HIGH);
+    }
 }
 volatile bool kb_interrupt = false;
 void IRAM_ATTR gpio_isr_handler(void *arg) {
@@ -227,10 +239,7 @@ void _post_setup_gpio() {
     applyBoardDefault(bruceConfigPins.NRF24_bus.cs, brucePinsSetupDefaults.NRF24_bus.cs, (gpio_num_t)6);
     applyBoardDefault(bruceConfigPins.NRF24_bus.io0, brucePinsSetupDefaults.NRF24_bus.io0, (gpio_num_t)4);
 
-    pinMode(bruceConfigPins.NRF24_bus.cs, OUTPUT);
-    pinMode(bruceConfigPins.LoRa_bus.cs, OUTPUT);
-    digitalWrite(bruceConfigPins.NRF24_bus.cs, HIGH);
-    digitalWrite(bruceConfigPins.LoRa_bus.cs, HIGH);
+    pingequaHydraPostSetup();
 
     tca.matrix(7, 8);
     tca.flush();

@@ -6,44 +6,64 @@
 #include "modules/NRF24/nrf_mousejack.h"
 #include "modules/NRF24/nrf_spectrum.h"
 
+static void runNrf24Action(void (*fn)()) {
+    nrf_prepare_bus();
+    fn();
+    nrf_release_bus();
+}
+
 void NRF24Menu::optionsMenu() {
-    options.clear();
-    options.push_back({"Information", nrf_info});
-    options.push_back({"Spectrum", nrf_spectrum});
-    #if !defined(LITE_VERSION)
-    options.push_back({"MouseJack", nrf_mousejack});
-    #endif
-    options.push_back({"NRF Jammer", nrf_jammer});
+    bool stayInNrfMenu = true;
+    int selectedIdx = 0;
+    while (stayInNrfMenu) {
+        stayInNrfMenu = false;
+        options.clear();
+        options.push_back({"Information", nrf_info});
+        options.push_back({"Spectrum", []() { runNrf24Action(nrf_spectrum); }});
+#if !defined(LITE_VERSION)
+        options.push_back({"MouseJack", []() { runNrf24Action(nrf_mousejack); }});
+#endif
+        options.push_back({"NRF Jammer", []() { runNrf24Action(nrf_jammer); }});
 
-    if (!bruceConfigPins.NRF24_presets.empty())
-        options.push_back({"Config pins", [this]() { configMenu(); }});
+        if (!bruceConfigPins.NRF24_presets.empty()) {
+            options.push_back(
+                {"Config pins",
+                 [this, &stayInNrfMenu]() {
+                     stayInNrfMenu = true;
+                     configMenu();
+                 }}
+            );
+        }
 
-    addOptionToMainMenu();
+        addOptionToMainMenu();
 
-    loopOptions(options, MENU_TYPE_SUBMENU, "NRF24");
+        String title = "NRF24";
+        String nrfBadge = bruceConfigPins.formatActiveNrf24Badge();
+        if (nrfBadge.length() > 0) title += " (" + nrfBadge + ")";
+        selectedIdx = loopOptions(options, MENU_TYPE_SUBMENU, title.c_str(), selectedIdx);
+        if (selectedIdx < 0 || returnToMenu) break;
+    }
 }
 
 void NRF24Menu::configMenu() {
-    int idx = 0;
-    for (size_t i = 0; i < bruceConfigPins.NRF24_presets.size(); i++) {
-        const BruceConfigPins::SPIPins &p = bruceConfigPins.NRF24_presets[i].pins;
-        if (bruceConfigPins.NRF24_bus.sck == p.sck && bruceConfigPins.NRF24_bus.mosi == p.mosi &&
-            bruceConfigPins.NRF24_bus.cs == p.cs) {
-            idx = (int)i;
-            break;
-        }
-    }
+    int activeIdx = bruceConfigPins.findActiveNRF24PresetIndex();
+    int idx = (activeIdx >= 0) ? activeIdx : 0;
 
     options.clear();
     for (size_t i = 0; i < bruceConfigPins.NRF24_presets.size(); i++) {
         options.push_back(
             {bruceConfigPins.NRF24_presets[i].label,
-             [this, i]() {
-                 bruceConfigPins.setNrf24Pins(bruceConfigPins.NRF24_presets[i].pins);
+             [i]() {
+                 const auto preset = bruceConfigPins.NRF24_presets[i];
+                 bruceConfigPins.applySpiPreset(preset, true, true, true);
+                 const char *badge =
+                     preset.shortLabel ? preset.shortLabel : (preset.label ? preset.label : "NRF24");
+                 displaySuccess(String(badge) + " Ready");
+                 delay(450);
              }}
         );
     }
-    options.push_back({"Back", [this]() { optionsMenu(); }});
+    options.push_back({"Back", []() {}});
 
     loopOptions(options, MENU_TYPE_SUBMENU, "RF Config", idx);
 }

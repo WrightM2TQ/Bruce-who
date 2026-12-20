@@ -4,8 +4,20 @@
 #include "core/bus_HAL.h"
 #include "core/powerSave.h"
 #include "core/utils.h"
+#include "modules/rf/rf_utils.h"
+#include <ELECHOUSE_CC1101_SRC_DRV.h>
 #include <M5Unified.h>
 #include <interface.h>
+
+#ifndef CC1101_IOCFG1
+#define CC1101_IOCFG1 0x01
+#endif
+#ifndef CC1101_PARTNUM
+#define CC1101_PARTNUM 0x30
+#endif
+#ifndef CC1101_VERSION
+#define CC1101_VERSION 0x31
+#endif
 
 #define SEL_BTN 11
 
@@ -44,6 +56,44 @@ void _setup_gpio() {
     }; // sck,miso,mosi,cs(ss),ce
     bruceConfigPins.SDCARD_bus = {(gpio_num_t)5, (gpio_num_t)4, (gpio_num_t)6, (gpio_num_t)7
     }; // sck,miso,mosi,cs
+    {
+        auto onStickS3NrfEnter = +[]() {
+            pinMode(2, OUTPUT);
+            digitalWrite(2, HIGH);
+            pinMode(7, OUTPUT);
+            digitalWrite(7, HIGH);
+        };
+        auto onStickS3NrfExit = +[]() {
+            pinMode(8, OUTPUT);
+            digitalWrite(8, HIGH);
+            pinMode(1, OUTPUT);
+            digitalWrite(1, LOW);
+        };
+        auto makeStickS3Preset = [&](const char *name,
+                                     const char *variantLabel,
+                                     float freq,
+                                     int scanRange) {
+            BruceConfigPins::SPIPinPreset p;
+            p.label = name;
+            p.pins = bruceConfigPins.CC1101_bus;
+            p.wiringQrUrl = "https://wiki.pingequa.com/rf-pack";
+            p.hasCompanionPins = true;
+            p.companionPins = bruceConfigPins.NRF24_bus;
+            p.shortLabel = name;
+            p.defaultFreq = freq;
+            p.defaultScanRange = scanRange;
+            p.onNrf24Enter = onStickS3NrfEnter;
+            p.onNrf24Exit = onStickS3NrfExit;
+            p.groupLabel = "PINGEQUA RF Pack";
+            p.variantLabel = variantLabel;
+            return p;
+        };
+        bruceConfigPins.CC1101_presets = {
+            makeStickS3Preset("PINGEQUA RF 424", "424 (433.92 MHz)", 433.92f, 1),
+            makeStickS3Preset("PINGEQUA RF 824", "824 (868.35 MHz)", 868.35f, 2),
+            makeStickS3Preset("PINGEQUA RF 924", "924 (915.00 MHz)", 915.00f, 2),
+        };
+    }
 #if !defined(LITE_VERSION)
     bruceConfigPins.W5500_bus = {
         (gpio_num_t)5, (gpio_num_t)4, (gpio_num_t)6, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC
@@ -79,6 +129,8 @@ void _setup_gpio() {
     digitalWrite(2, HIGH); // CC1101 CS
     pinMode(8, OUTPUT);
     digitalWrite(8, HIGH); // nRF24L01 CS
+    pinMode(1, OUTPUT);
+    digitalWrite(1, LOW); // nRF24L01 CE deterministic low on boot
     pinMode(43, OUTPUT);
     digitalWrite(43, HIGH); // PN532 CS
     pinMode(9, OUTPUT);
@@ -93,10 +145,75 @@ void _setup_gpio() {
 ** Location: main.cpp
 ** Description:   second stage gpio setup to make a few functions work
 ***************************************************************************************/
+void stickS3AutoDetectRfPack() {
+    if (bruceConfigPins.hasCustomNonPresetRfWiring()) return;
+
+    pinMode(7, OUTPUT);
+    digitalWrite(7, HIGH);
+    pinMode(8, OUTPUT);
+    digitalWrite(8, HIGH);
+    pinMode(43, OUTPUT);
+    digitalWrite(43, HIGH);
+    pinMode(1, OUTPUT);
+    digitalWrite(1, LOW);
+    pinMode(2, OUTPUT);
+    digitalWrite(2, HIGH);
+    pinMode(3, INPUT);
+
+    const int prevModule = bruceConfigPins.rfModule;
+    const String prevLabel = bruceConfigPins.rfPresetLabel;
+    const float prevFreq = bruceConfigPins.rfFreq;
+    const int prevRange = bruceConfigPins.rfScanRange;
+
+    SPIClass *ccSpi = acquireSPIBus((gpio_num_t)5, (gpio_num_t)4, (gpio_num_t)6);
+    bool detected = false;
+    if (ccSpi != nullptr) {
+        ELECHOUSE_cc1101.setBeginEndLogic(false);
+        ELECHOUSE_cc1101.setSPIinstance(ccSpi);
+        ELECHOUSE_cc1101.setSpiPin(5, 4, 6, 2);
+        ELECHOUSE_cc1101.setGDO0(3);
+        ELECHOUSE_cc1101.setSres();
+        delay(2);
+
+        const uint8_t p1 = ELECHOUSE_cc1101.SpiReadStatus(CC1101_PARTNUM);
+        const uint8_t v1 = ELECHOUSE_cc1101.SpiReadStatus(CC1101_VERSION);
+        const uint8_t p2 = ELECHOUSE_cc1101.SpiReadStatus(CC1101_PARTNUM);
+        const uint8_t v2 = ELECHOUSE_cc1101.SpiReadStatus(CC1101_VERSION);
+        detected = (p1 == 0x00 && p2 == 0x00 && v1 == v2 && v1 > 0x00 && v1 < 0xFF);
+        if (detected) {
+            ELECHOUSE_cc1101.SpiWriteReg(CC1101_IOCFG1, 0x2E);
+            ELECHOUSE_cc1101.setSidle();
+        }
+        digitalWrite(2, HIGH);
+    }
+
+    if (detected && !bruceConfigPins.CC1101_presets.empty()) {
+        bruceConfigPins.applySpiPreset(bruceConfigPins.CC1101_presets[0], false, false, true);
+        initCC1101once(ccSpi);
+    } else if (!detected && bruceConfigPins.rfModule == CC1101_SPI_MODULE &&
+               (bruceConfigPins.rfPresetLabel.startsWith("PINGEQUA RF") ||
+                bruceConfigPins.CC1101_bus.cs == (gpio_num_t)2)) {
+        bruceConfigPins.deselectActiveRfPreset(false);
+        bruceConfigPins.rfModule = M5_RF_MODULE;
+    }
+
+    if (bruceConfigPins.rfModule != prevModule || bruceConfigPins.rfPresetLabel != prevLabel ||
+        fabsf(bruceConfigPins.rfFreq - prevFreq) > 0.001f || bruceConfigPins.rfScanRange != prevRange) {
+        bruceConfigPins.saveFile();
+    }
+    Serial.printf(
+        "[RF_PACK_DETECT] sticks3 detected=%d preset=\"%s\" freq=%.2f\n",
+        detected ? 1 : 0,
+        bruceConfigPins.rfPresetLabel.c_str(),
+        (double)bruceConfigPins.rfFreq
+    );
+}
+
 void _post_setup_gpio() {
     // PWM backlight setup
     hal_bright_attach(TFT_BL);
     hal_bright_set(TFT_BL, 100);
+    stickS3AutoDetectRfPack();
 }
 
 /*********************************************************************

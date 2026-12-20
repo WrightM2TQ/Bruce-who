@@ -5,14 +5,38 @@
 #include "modules/lora/LoRaRF.h"
 
 void LoRaMenu::optionsMenu() {
-    options = {
-        {"Chat",             []() { lorachat(); }      },
-        {"Change username",  []() { changeusername(); }},
-        {"Change Frequency", []() { chfreq(); }        },
-    };
-    addOptionToMainMenu();
-    String txt = "LoRa";
-    loopOptions(options, MENU_TYPE_SUBMENU, txt.c_str());
+    bool stayInLoraMenu = true;
+    int selectedIdx = 0;
+    while (stayInLoraMenu) {
+        stayInLoraMenu = false;
+        char freqLabel[28];
+        char radioLabel[24];
+        snprintf(freqLabel, sizeof(freqLabel), "Freq: %.3f MHz", getConfiguredLoraFreqMHz());
+        snprintf(radioLabel, sizeof(radioLabel), "Radio: %s", getConfiguredLoraRadioName());
+
+        options = {
+            {"Chat", []() { lorachat(); }},
+            {freqLabel,
+             [&stayInLoraMenu]() {
+                 stayInLoraMenu = true;
+                 chfreq();
+             }},
+            {radioLabel,
+             [&stayInLoraMenu]() {
+                 stayInLoraMenu = true;
+                 selectLoraRadioMenu();
+             }},
+            {"Change username",
+             [&stayInLoraMenu]() {
+                 stayInLoraMenu = true;
+                 changeusername();
+             }},
+        };
+        addOptionToMainMenu();
+        selectedIdx = loopOptions(options, MENU_TYPE_SUBMENU, "LoRa", selectedIdx);
+        options.clear();
+        if (selectedIdx < 0 || returnToMenu) break;
+    }
 }
 
 void LoRaMenu::drawIcon(float scale) {

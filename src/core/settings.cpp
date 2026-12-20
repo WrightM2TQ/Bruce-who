@@ -721,52 +721,164 @@ void setEvilGatewayIp() {
 **  Function: setRFModuleMenu
 **  Handles Menu to set the RF module in use
 **********************************************************************/
+bool applySelectedRfPreset(int presetIdx) {
+    if (presetIdx < 0 || (size_t)presetIdx >= bruceConfigPins.CC1101_presets.size()) return false;
+    const BruceConfigPins prevConfig = bruceConfigPins;
+    const BruceConfigPins::SPIPinPreset preset = bruceConfigPins.CC1101_presets[presetIdx];
+    bruceConfigPins.applySpiPreset(preset, false, false);
+    if (initRfModule("probe")) {
+        bruceConfigPins.saveFile();
+        deinitRfModule();
+        const char *badge =
+            preset.shortLabel ? preset.shortLabel : (preset.label ? preset.label : "RF Module");
+        displaySuccess(String(badge) + " Ready");
+        delay(450);
+        return true;
+    }
+    // Probe failed: clean up probed preset pins and roll back in-memory config so failed
+    // presets never pollute NRF24_bus / CC1101_bus / rfFreq / rfScanRange in /brucePins.conf.
+    if (preset.onDeselect) preset.onDeselect();
+    bruceConfigPins = prevConfig;
+    if (const auto *restored = bruceConfigPins.getActiveRfPreset(); restored && restored->onSelect) {
+        restored->onSelect();
+    }
+    if (preset.onProbeFail && preset.onProbeFail()) return true;
+    if (preset.wiringQrUrl && preset.wiringQrUrl[0] != '\0') {
+        const char *modName =
+            preset.shortLabel ? preset.shortLabel : (preset.label ? preset.label : "RF Module");
+        qrcode_display_card(preset.wiringQrUrl, "CC1101 Not Found", modName, "Power OFF & reseat");
+    } else {
+        displayError("CC1101 not found", true);
+    }
+    if (prevConfig.rfModule == CC1101_SPI_MODULE) { return true; }
+    return false;
+}
+
 void setRFModuleMenu() {
-    int result = 0;
-    int idx = 0;
+    int result = -1;
     int presetIdx = -1; // -1 = plain "CC1101" (board's default CC1101_bus wiring, set in _setup_gpio())
-    if (bruceConfigPins.rfModule == M5_RF_MODULE) idx = 0;
-    else if (bruceConfigPins.rfModule == CC1101_SPI_MODULE) {
-        idx = 1;
-        for (size_t i = 0; i < bruceConfigPins.CC1101_presets.size(); i++) {
-            const BruceConfigPins::SPIPins &p = bruceConfigPins.CC1101_presets[i].pins;
-            if (bruceConfigPins.CC1101_bus.sck == p.sck && bruceConfigPins.CC1101_bus.mosi == p.mosi &&
-                bruceConfigPins.CC1101_bus.cs == p.cs) {
-                idx = 2 + (int)i;
-                break;
+    int lastTopIdx = -1;
+
+    while (true) {
+        result = -1;
+        presetIdx = -1;
+        const char *selectedGroup = nullptr;
+        const auto &presets = bruceConfigPins.CC1101_presets;
+        const int activePreset = (bruceConfigPins.rfModule == CC1101_SPI_MODULE)
+                                     ? bruceConfigPins.findActiveCC1101PresetIndex()
+                                     : -1;
+        int idx = (bruceConfigPins.rfModule == CC1101_SPI_MODULE) ? 1 : 0;
+
+        options = {
+            {"M5 RF433T/R", [&]() { result = M5_RF_MODULE; }     },
+            {"CC1101",      [&]() { result = CC1101_SPI_MODULE; }},
+        };
+        for (size_t i = 0; i < presets.size(); i++) {
+            const char *grp = presets[i].groupLabel;
+            if (grp && grp[0] != '\0') {
+                size_t groupCount = 0;
+                bool seen = false;
+                bool activeInGroup = false;
+                for (size_t j = 0; j < presets.size(); j++) {
+                    if (presets[j].groupLabel && strcmp(presets[j].groupLabel, grp) == 0) {
+                        groupCount++;
+                        if (j < i) seen = true;
+                        if ((int)j == activePreset) activeInGroup = true;
+                    }
+                }
+                if (groupCount >= 2) {
+                    if (seen) continue;
+                    const int rowIdx = (int)options.size();
+                    if (activeInGroup) idx = rowIdx;
+                    options.push_back({grp, [&, grp, rowIdx]() {
+                                           selectedGroup = grp;
+                                           lastTopIdx = rowIdx;
+                                       }});
+                    continue;
+                }
             }
+            const int rowIdx = (int)options.size();
+            if ((int)i == activePreset) idx = rowIdx;
+            const char *rowLbl = presets[i].label ? presets[i].label : "";
+            options.push_back({rowLbl, [&, i]() {
+                                   result = CC1101_SPI_MODULE;
+                                   presetIdx = (int)i;
+                               }});
         }
+
+        if (lastTopIdx >= 0 && lastTopIdx < (int)options.size()) {
+            idx = lastTopIdx;
+            lastTopIdx = -1;
+        }
+        loopOptions(options, idx);
+        options.clear();
+
+        if (selectedGroup != nullptr) {
+            std::vector<int> groupMembers;
+            for (size_t i = 0; i < presets.size(); i++) {
+                if (presets[i].groupLabel && strcmp(presets[i].groupLabel, selectedGroup) == 0) {
+                    groupMembers.push_back((int)i);
+                }
+            }
+            int subIdx = 0;
+            bool matchedActive = false;
+            for (size_t k = 0; k < groupMembers.size(); k++) {
+                if (groupMembers[k] == activePreset) {
+                    subIdx = (int)k;
+                    matchedActive = true;
+                    break;
+                }
+            }
+            if (!matchedActive && BruceConfigPins::isValidSubGhzFreq(bruceConfigPins.rfFreq)) {
+                float bestDiff = 1e9f;
+                for (size_t k = 0; k < groupMembers.size(); k++) {
+                    const float df = presets[groupMembers[k]].defaultFreq;
+                    if (df > 0.0f) {
+                        float diff = df - bruceConfigPins.rfFreq;
+                        if (diff < 0.0f) diff = -diff;
+                        if (diff < bestDiff) {
+                            bestDiff = diff;
+                            subIdx = (int)k;
+                        }
+                    }
+                }
+            }
+
+            options.clear();
+            for (int mi : groupMembers) {
+                const char *itemLbl = (presets[mi].variantLabel && presets[mi].variantLabel[0] != '\0')
+                                          ? presets[mi].variantLabel
+                                          : (presets[mi].label ? presets[mi].label : "");
+                options.push_back({itemLbl, [&, mi]() {
+                                       result = CC1101_SPI_MODULE;
+                                       presetIdx = mi;
+                                   }});
+            }
+            loopOptions(options, MENU_TYPE_SUBMENU, selectedGroup, subIdx);
+            options.clear();
+            if (result < 0) continue; // ESC in variant submenu returns to RF Module top menu
+            break;
+        }
+
+        if (result < 0) return;
+        break;
     }
 
-    options = {
-        {"M5 RF433T/R", [&]() { result = M5_RF_MODULE; }     },
-        {"CC1101",      [&]() { result = CC1101_SPI_MODULE; }},
-    };
-    for (size_t i = 0; i < bruceConfigPins.CC1101_presets.size(); i++) {
-        options.push_back({bruceConfigPins.CC1101_presets[i].label, [&, i]() {
-                               result = CC1101_SPI_MODULE;
-                               presetIdx = (int)i;
-                           }});
-    }
-    loopOptions(options, idx);
     if (result == CC1101_SPI_MODULE) {
         if (presetIdx >= 0) {
-            const BruceConfigPins::SPIPinPreset &preset = bruceConfigPins.CC1101_presets[presetIdx];
-            bruceConfigPins.setCC1101Pins(preset.pins);
-            bruceConfigPins.setNrf24Pins(preset.pins);
+            if (applySelectedRfPreset(presetIdx)) return;
+        } else {
+            bruceConfigPins.deselectActiveRfPreset(false);
+            if (initRfModule()) {
+                bruceConfigPins.setRfModule(CC1101_SPI_MODULE);
+                deinitRfModule();
+                return;
+            }
+            displayError("CC1101 not found", true);
         }
-        if (initRfModule()) {
-            bruceConfigPins.setRfModule(CC1101_SPI_MODULE);
-            deinitRfModule();
-            return;
-        }
-        // else display an error
-        displayError("CC1101 not found", true);
-        if (presetIdx >= 0 && bruceConfigPins.CC1101_presets[presetIdx].wiringQrUrl)
-            qrcode_display(bruceConfigPins.CC1101_presets[presetIdx].wiringQrUrl);
-        while (!check(AnyKeyPress)) vTaskDelay(50 / portTICK_PERIOD_MS);
     }
-    // fallback to "M5 RF433T/R" on errors
+    // fallback to "M5 RF433T/R" on explicit selection or unconfigured probe errors
+    bruceConfigPins.deselectActiveRfPreset(false);
     bruceConfigPins.setRfModule(M5_RF_MODULE);
 }
 
@@ -775,20 +887,10 @@ void setRFModuleMenu() {
 **  Handles Menu to set the default frequency for the RF module
 **********************************************************************/
 void setRFFreqMenu() {
-    float result = 433.92;
-    String freq_str = num_keyboard(String(bruceConfigPins.rfFreq), 10, "Default frequency:");
-    if (freq_str == "\x1B") return;
-    if (freq_str.length() > 1) {
-        result = freq_str.toFloat();          // returns 0 if not valid
-        if (result >= 280 && result <= 928) { // TODO: check valid freq according to current module?
-            bruceConfigPins.setRfFreq(result);
-            return;
-        }
+    float chosenFreq = bruceConfigPins.rfFreq;
+    if (pickQuickSubGhzFrequency(bruceConfigPins.rfFreq, chosenFreq)) {
+        bruceConfigPins.setRfFreq(chosenFreq);
     }
-    // else
-    displayError("Invalid frequency");
-    bruceConfigPins.setRfFreq(433.92); // reset to default
-    delay(1000);
 }
 
 /*********************************************************************

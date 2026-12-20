@@ -103,6 +103,11 @@ void BruceConfigPins::fromJson(JsonObject obj) {
         count++;
         log_e("Fail");
     }
+    if (root["rfPreset"].is<const char *>()) {
+        rfPresetLabel = root["rfPreset"].as<String>();
+    } else {
+        rfPresetLabel = "";
+    }
 
     if (!root["rfidModule"].isNull()) {
         rfidModule = root["rfidModule"].as<int>();
@@ -282,6 +287,7 @@ void BruceConfigPins::toJson(JsonObject obj) const {
     root["rfFreq"] = rfFreq;
     root["rfFxdFreq"] = rfFxdFreq;
     root["rfScanRange"] = rfScanRange;
+    if (rfPresetLabel.length() > 0) root["rfPreset"] = rfPresetLabel;
     root["bleName"] = bleName;
     root["rfidModule"] = rfidModule;
     root["gpsBaudrate"] = gpsBaudrate;
@@ -460,6 +466,7 @@ void BruceConfigPins::setSR25RPins(SPIPins value) {
 #endif
 void BruceConfigPins::setCC1101Pins(SPIPins value) {
     CC1101_bus = value;
+    if (rfPresetLabel.length() > 0 && findActiveCC1101PresetIndex() < 0) rfPresetLabel = "";
     validateSpiPins(CC1101_bus);
     saveFile();
 }
@@ -567,7 +574,9 @@ void BruceConfigPins::validateRfModuleValue() {
 
 void BruceConfigPins::setRfFreq(float value, int fxdFreq) {
     rfFreq = value;
+    rfScanRange = scanRangeForFrequency(value);
     if (fxdFreq >= 1) rfFxdFreq = 1;
+    syncPresetVariantForFrequency(value);
     saveFile();
 }
 
@@ -585,6 +594,260 @@ void BruceConfigPins::setRfScanRange(int value, int fxdFreq) {
 
 void BruceConfigPins::validateRfScanRangeValue() {
     if (rfScanRange < 0 || rfScanRange > 3) rfScanRange = 3;
+}
+
+int BruceConfigPins::scanRangeForFrequency(float mhz) {
+    if (mhz < 360.0f) return 0;  // 300-348 MHz
+    if (mhz <= 600.0f) return 1; // 387-464 MHz
+    return 2;                    // 779-928 MHz
+}
+
+static bool spiBusMatchesPreset(const BruceConfigPins::SPIPins &bus, const BruceConfigPins::SPIPins &p) {
+    return bus.sck == p.sck && bus.miso == p.miso && bus.mosi == p.mosi && bus.cs == p.cs &&
+           bus.io0 == p.io0;
+}
+
+static bool presetMatchesLabel(const BruceConfigPins::SPIPinPreset &p, const String &lbl) {
+    if (lbl.length() == 0) return false;
+    if (p.label && lbl == p.label) return true;
+    if (p.legacyLabel && lbl == p.legacyLabel) return true;
+    return false;
+}
+
+static bool presetSharesWiringFamily(
+    const BruceConfigPins::SPIPinPreset &a, const BruceConfigPins::SPIPinPreset &b
+) {
+    if (!spiBusMatchesPreset(a.pins, b.pins)) return false;
+    if (a.hasCompanionPins != b.hasCompanionPins) return false;
+    if (a.hasCompanionPins && !spiBusMatchesPreset(a.companionPins, b.companionPins)) return false;
+    return true;
+}
+
+static bool presetMatchesCcWiring(
+    const BruceConfigPins::SPIPinPreset &ccPreset,
+    const BruceConfigPins::SPIPinPreset &incoming,
+    bool incomingFromNrf
+) {
+    if (!incomingFromNrf) return presetSharesWiringFamily(ccPreset, incoming);
+    if (!incoming.hasCompanionPins) return false;
+    if (!spiBusMatchesPreset(ccPreset.pins, incoming.companionPins)) return false;
+    if (ccPreset.hasCompanionPins && !spiBusMatchesPreset(ccPreset.companionPins, incoming.pins)) {
+        return false;
+    }
+    return true;
+}
+
+static int frequencyBandBucket(float mhz) {
+    if (mhz >= 387.0f && mhz <= 468.0f) return 1; // 433 MHz band
+    if (mhz >= 779.0f && mhz < 890.0f) return 2;  // 868 MHz band
+    if (mhz >= 890.0f && mhz <= 928.0f) return 3; // 915 MHz band
+    return 0;
+}
+
+bool BruceConfigPins::isValidSubGhzFreq(float mhz) {
+    return (mhz >= 280.0f && mhz <= 350.0f) || (mhz >= 387.0f && mhz <= 468.0f) ||
+           (mhz >= 779.0f && mhz <= 928.0f);
+}
+
+void BruceConfigPins::syncPresetVariantForFrequency(float mhz) {
+    const SPIPinPreset *cur = getActiveRfPreset();
+    if (!cur) return;
+
+    int familyCount = 0;
+    const SPIPinPreset *matched = nullptr;
+    const int targetBucket = frequencyBandBucket(mhz);
+    for (const auto &p : CC1101_presets) {
+        if (p.defaultFreq <= 0.0f || !presetSharesWiringFamily(p, *cur)) continue;
+        familyCount++;
+        if (targetBucket > 0 && frequencyBandBucket(p.defaultFreq) == targetBucket) {
+            matched = &p;
+        }
+    }
+    if (familyCount >= 2 && matched && matched->label) {
+        rfPresetLabel = String(matched->label);
+    }
+}
+
+String BruceConfigPins::formatActiveRfBadge(float mhz) const {
+    const SPIPinPreset *active = getActiveRfPreset();
+    if (!active || (!active->shortLabel && !active->label)) return String("");
+    String badge(active->shortLabel ? active->shortLabel : active->label);
+
+    if (active->defaultFreq > 0.0f) {
+        int familyCount = 0;
+        for (const auto &p : CC1101_presets) {
+            if (p.defaultFreq > 0.0f && presetSharesWiringFamily(p, *active)) familyCount++;
+        }
+        if (familyCount >= 2 && frequencyBandBucket(mhz) != frequencyBandBucket(active->defaultFreq)) {
+            const size_t len = badge.length();
+            if (len > 4 && badge[len - 4] == ' ' && badge[len - 3] >= '0' && badge[len - 3] <= '9' &&
+                badge[len - 2] >= '0' && badge[len - 2] <= '9' && badge[len - 1] >= '0' &&
+                badge[len - 1] <= '9') {
+                badge = badge.substring(0, len - 4);
+            }
+        }
+    }
+    return badge;
+}
+
+String BruceConfigPins::formatActiveNrf24Badge() const {
+    const SPIPinPreset *active = getActiveNrf24Preset();
+    if (active) {
+        const char *lbl = (active->groupLabel && active->groupLabel[0] != '\0') ? active->groupLabel : active->label;
+        return lbl ? String(lbl) : String("");
+    }
+    const SPIPinPreset *rfActive = getActiveRfPreset();
+    if (rfActive && rfActive->hasCompanionPins &&
+        spiBusMatchesPreset(NRF24_bus, rfActive->companionPins)) {
+        const char *lbl =
+            (rfActive->groupLabel && rfActive->groupLabel[0] != '\0') ? rfActive->groupLabel : rfActive->label;
+        return lbl ? String(lbl) : String("");
+    }
+    return String("");
+}
+
+bool BruceConfigPins::hasCustomNonPresetRfWiring() const {
+    if (rfModule != CC1101_SPI_MODULE) return false;
+    if (rfPresetLabel.length() > 0) return false;
+    if (CC1101_bus.cs < 0) return false;
+    for (const auto &p : CC1101_presets) {
+        if (spiBusMatchesPreset(CC1101_bus, p.pins)) return false;
+    }
+    return true;
+}
+
+int BruceConfigPins::findActiveCC1101PresetIndex() const {
+    if (rfModule != CC1101_SPI_MODULE) return -1;
+    if (rfPresetLabel.length() > 0) {
+        for (size_t i = 0; i < CC1101_presets.size(); i++) {
+            if (presetMatchesLabel(CC1101_presets[i], rfPresetLabel) &&
+                spiBusMatchesPreset(CC1101_bus, CC1101_presets[i].pins)) {
+                return (int)i;
+            }
+        }
+    }
+    for (size_t i = 0; i < CC1101_presets.size(); i++) {
+        const SPIPins &p = CC1101_presets[i].pins;
+        if (!spiBusMatchesPreset(CC1101_bus, p)) continue;
+        if (p.cs != brucePinsSetupDefaults.CC1101_bus.cs ||
+            p.sck != brucePinsSetupDefaults.CC1101_bus.sck ||
+            p.mosi != brucePinsSetupDefaults.CC1101_bus.mosi) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+int BruceConfigPins::findActiveNRF24PresetIndex() const {
+    if (rfPresetLabel.length() > 0) {
+        for (size_t i = 0; i < NRF24_presets.size(); i++) {
+            if (presetMatchesLabel(NRF24_presets[i], rfPresetLabel) &&
+                spiBusMatchesPreset(NRF24_bus, NRF24_presets[i].pins)) {
+                return (int)i;
+            }
+        }
+    }
+    for (size_t i = 0; i < NRF24_presets.size(); i++) {
+        const SPIPinPreset &entry = NRF24_presets[i];
+        const SPIPins &p = entry.pins;
+        if (!spiBusMatchesPreset(NRF24_bus, p)) continue;
+        if (entry.hasCompanionPins) {
+            if (rfModule != CC1101_SPI_MODULE || !spiBusMatchesPreset(CC1101_bus, entry.companionPins)) {
+                continue;
+            }
+            if (entry.companionPins.cs == brucePinsSetupDefaults.CC1101_bus.cs &&
+                entry.companionPins.sck == brucePinsSetupDefaults.CC1101_bus.sck &&
+                entry.companionPins.mosi == brucePinsSetupDefaults.CC1101_bus.mosi) {
+                continue;
+            }
+            return (int)i;
+        }
+        if (p.cs != brucePinsSetupDefaults.NRF24_bus.cs ||
+            p.sck != brucePinsSetupDefaults.NRF24_bus.sck ||
+            p.mosi != brucePinsSetupDefaults.NRF24_bus.mosi) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+const BruceConfigPins::SPIPinPreset *BruceConfigPins::getActiveRfPreset() const {
+    int idx = findActiveCC1101PresetIndex();
+    return (idx >= 0) ? &CC1101_presets[idx] : nullptr;
+}
+
+const BruceConfigPins::SPIPinPreset *BruceConfigPins::getActiveNrf24Preset() const {
+    int idx = findActiveNRF24PresetIndex();
+    return (idx >= 0) ? &NRF24_presets[idx] : nullptr;
+}
+
+void BruceConfigPins::deselectActiveRfPreset(bool persist) {
+    const SPIPinPreset *oldPreset = getActiveRfPreset();
+    if (!oldPreset && rfPresetLabel.length() > 0) {
+        for (const auto &p : CC1101_presets) {
+            if (presetMatchesLabel(p, rfPresetLabel)) {
+                oldPreset = &p;
+                break;
+            }
+        }
+    }
+    if (oldPreset && oldPreset->onDeselect) oldPreset->onDeselect();
+    rfPresetLabel = "";
+    if (persist) saveFile();
+}
+
+void BruceConfigPins::applySpiPreset(
+    const SPIPinPreset &preset, bool fromNrf24Menu, bool persist, bool keepValidFreq
+) {
+    const SPIPinPreset *oldPreset = getActiveRfPreset();
+    if (!oldPreset && rfPresetLabel.length() > 0) {
+        for (const auto &p : CC1101_presets) {
+            if (presetMatchesLabel(p, rfPresetLabel)) {
+                oldPreset = &p;
+                break;
+            }
+        }
+    }
+    const bool sameFamilyActive = oldPreset && presetMatchesCcWiring(*oldPreset, preset, fromNrf24Menu);
+    if (oldPreset && oldPreset->onDeselect && !sameFamilyActive &&
+        (!oldPreset->label || !preset.label || strcmp(oldPreset->label, preset.label) != 0)) {
+        oldPreset->onDeselect();
+    }
+
+    if (!fromNrf24Menu) {
+        CC1101_bus = preset.pins;
+        if (preset.hasCompanionPins) NRF24_bus = preset.companionPins;
+    } else {
+        NRF24_bus = preset.pins;
+        if (preset.hasCompanionPins) CC1101_bus = preset.companionPins;
+    }
+
+    if (!fromNrf24Menu || preset.hasCompanionPins) {
+        rfModule = CC1101_SPI_MODULE;
+        if (keepValidFreq && isValidSubGhzFreq(rfFreq)) {
+            rfScanRange = scanRangeForFrequency(rfFreq);
+        } else {
+            if (preset.defaultFreq > 0.0f) rfFreq = preset.defaultFreq;
+            else if (!isValidSubGhzFreq(rfFreq)) rfFreq = 433.92f;
+            if (preset.defaultScanRange >= 0 && preset.defaultScanRange <= 3) {
+                rfScanRange = preset.defaultScanRange;
+            } else {
+                rfScanRange = scanRangeForFrequency(rfFreq);
+            }
+        }
+        if (fromNrf24Menu && sameFamilyActive && oldPreset->label) {
+            rfPresetLabel = String(oldPreset->label);
+        } else {
+            rfPresetLabel = preset.label ? String(preset.label) : String("");
+        }
+        if (keepValidFreq) syncPresetVariantForFrequency(rfFreq);
+    } else {
+        rfPresetLabel = "";
+    }
+
+    if (preset.onSelect) preset.onSelect();
+    validateConfig();
+    if (persist) saveFile();
 }
 
 void BruceConfigPins::setRfidModule(RFIDModules value) {
